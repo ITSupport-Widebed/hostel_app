@@ -31,7 +31,7 @@ export default {
 </script>
 
 <style scoped>
-.pv { height: 100vh; height: 100dvh; background: #FAF6F3; }
+.pv { height: 100vh; height: 100dvh; background: #ECEBEE; }
 .pv :deep(*) { scrollbar-width: none; }   /* a phone shows no scroll bar */
 .pv > p { margin: 0; padding: 24px; text-align: center; }
 </style>

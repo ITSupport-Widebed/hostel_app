@@ -1,8 +1,9 @@
 // lib/guest-page.js: reads the records the PMS writes (PMS Firestore; there: src/lib/guest-page.js and api/guest.js). This app never writes them.
 //   guestCodes/{code}        { propertyId, unitId, active }   a replaced code has active false
 //   guestPages/{propertyId}  langs [..]   info { <lang>: { welcome, place, wifi, times, bus, rules } }   unitInfo { <unitId>: { <lang>: {...} } }
-//     contacts { cs | bus | fo: { no, hrs, wa } }   priv { wpw, note }   unitPriv { <unitId>: {...} }
+//     priv { wpw, note }   unitPriv { <unitId>: {...} }
 //   guestShared/media        { media [{ id, type 'songs' | 'movies', cat, title }] }   one list for every property
+//   guestShared/contacts     { contacts { cs | bus | fo: { no, hrs, wa } } }   one set for every property; until it exists: guestPages' own older contacts
 //   guestPhotos/{propertyId} { fileId, v, type, data }   a small copy of the building photo on Portfolio > Properties (data: base64)
 //   properties/{propertyId}  name, photoFileId, location { lat, lng, approx } (the Property Map's pin), info { address, city }
 // 'place' = the building and what is in it; 'bus' = Transport (it was only the shuttle bus at first).
@@ -30,7 +31,7 @@ export const privateInfo = (page, unitId) => Object.fromEntries(PRIVATE
   .map(key => [key, page.unitPriv?.[unitId]?.[key] || page.priv?.[key] || '']).filter(([, v]) => v));
 
 // Everything a guest may see without signing in. Anything not listed here never leaves the server; hasPrivate only says there is more.
-// place = { photo, address, lat, lng, approx }: where the building is and the address of its photo ('' = the drawn header).
+// place = { photo, address, lat, lng, approx }: where the building is and the address of its photo ('' = no photo; the page then starts with the key card).
 export function publicPage(raw, { unitId, unit, property, place = {} }) {
   const langs = Object.keys(LANGS).filter(l => l === 'en' || raw.langs?.includes(l));
   const p = { info: {}, contacts: {}, media: [], ...raw };

@@ -30,10 +30,10 @@ export default {
 <style scoped>
 .it { display: grid; gap: 14px; }
 .it-row { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 12px; align-items: start; color: inherit; text-decoration: none; }
-.it-row > i { display: grid; place-items: center; width: 38px; height: 38px; padding: 8px; border-radius: 11px; background: #FDEBE6; color: #A93B23; }
+.it-row > i { display: grid; place-items: center; width: 38px; height: 38px; padding: 8px; border-radius: 19px; background: var(--it-bg, #F5E4DE); color: var(--it-fg, #4B1528); }
 .it-row > span { align-self: center; min-width: 0; }
-.it small { display: block; font-size: 14px; line-height: 1.35; color: #4A5363; }
+.it small { display: block; font-size: 14px; line-height: 1.35; color: var(--it-soft, #64565B); }
 .it-v { display: block; margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
-.it a:not(.it-row), .it b { color: #A93B23; font-weight: 600; }
+.it a:not(.it-row), .it b { color: var(--it-link, #7A2B45); font-weight: 600; }
 .it b { display: block; margin-top: 2px; font-size: 15px; }
 </style>

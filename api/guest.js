@@ -55,14 +55,14 @@ async function live(code) {
 }
 async function opened(code) {
   const c = await live(code);
-  const [photo, page, shared, property, unit] = await Promise.all([read(`guestPhotos/${c.propertyId}?mask.fieldPaths=fileId&mask.fieldPaths=v`), read(`guestPages/${c.propertyId}`), read('guestShared/media'), read(`properties/${c.propertyId}`), read(`units/${c.unitId}`)]);
+  const [photo, page, shared, contacts, property, unit] = await Promise.all([read(`guestPhotos/${c.propertyId}?mask.fieldPaths=fileId&mask.fieldPaths=v`), read(`guestPages/${c.propertyId}`), read('guestShared/media'), read('guestShared/contacts'), read(`properties/${c.propertyId}`), read(`units/${c.unitId}`)]);
   if (!page || !property || property.active === false || !unit || unit.active === false) throw gone();
-  return { unitId: c.unitId, page: { ...page, media: shared?.media || [] }, property, unit,
+  return { unitId: c.unitId, page: { ...page, media: shared?.media || [], contacts: (contacts || page).contacts || {} }, property, unit,
     // Only a copy of the photo the property has now
     photo: photo?.fileId && photo.fileId === property.photoFileId ? `/api/guest?photo=${code}&v=${photo.v}` : '' };
 }
 
-const KEEP_MS = 30000;   // a scan reads six records; the answer is kept this long, so a busy lobby does not read them each time
+const KEEP_MS = 30000;   // a scan reads eight records; the answer is kept this long, so a busy lobby does not read them each time
 const kept = new Map();
 async function get({ code }) {
   const hit = kept.get(code);

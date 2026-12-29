@@ -54,7 +54,7 @@ export default {
 </script>
 
 <style scoped>
-.gp { height: 100vh; height: 100dvh; max-width: 520px; margin: 0 auto; background: #FAF6F3; }
+.gp { height: 100vh; height: 100dvh; max-width: 520px; margin: 0 auto; background: #ECEBEE; }
 .gp-enter-active, .gp-leave-active { transition: opacity .2s; }
 .gp-enter-from, .gp-leave-to { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .gp-enter-active, .gp-leave-active { transition: none; } }

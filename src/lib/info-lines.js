@@ -41,6 +41,12 @@ export function infoLines(text, { list = false, icon = 'dot' } = {}) {
   }
   return out;
 }
+// The heading of the guest page. Staff usually write one short line ("Welcome to Cove."): that is the heading, and any other lines go below the key card.
+// A longer first line stays a text, under the usual heading.
+export function helloOf(text, usual) {
+  const [first, ...more] = String(text || '').trim().split('\n');
+  return first && first.trim().length <= 60 ? { title: first.trim().replace(/[.。]$/, ''), text: more.join('\n').trim() } : { title: usual, text: String(text || '').trim() };
+}
 // Web addresses in a text open when tapped: [{ text, href? }]
 export const linkParts = s => String(s).split(/(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)])/).filter(Boolean).map(text => (/^https?:\/\//.test(text) ? { text, href: text } : { text }));
 
