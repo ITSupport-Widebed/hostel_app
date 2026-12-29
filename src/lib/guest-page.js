@@ -1,10 +1,12 @@
 // lib/guest-page.js: reads the records the PMS writes (PMS Firestore; there: src/lib/guest-page.js and api/guest.js). This app never writes them.
 //   guestCodes/{code}        { propertyId, unitId, active }   a replaced code has active false
 //   guestPages/{propertyId}  langs [..]   info { <lang>: { welcome, wifi, times, bus, rules } }   unitInfo { <unitId>: { <lang>: {...} } }
-//     contacts { cs | bus | fo: { no, hrs, wa } }   media [{ id, type 'songs' | 'movies', title }]   priv { wpw, note }   unitPriv { <unitId>: {...} }
-// KEEP IN STEP with the PMS: these keys, LANGS and the shape of a code.
+//     contacts { cs | bus | fo: { no, hrs, wa } }   media [{ id, type 'songs' | 'movies', cat, title }]   priv { wpw, note }   unitPriv { <unitId>: {...} }
+// KEEP IN STEP with the PMS: these keys, LANGS, CATS and the shape of a code.
 export const LANGS = { en: 'English', ms: 'Bahasa Melayu', zh: '中文', ta: 'தமிழ்', ja: '日本語' };
 const INFO = ['welcome', 'wifi', 'times', 'bus', 'rules'], PRIVATE = ['wpw', 'note'], CONTACTS = ['cs', 'bus', 'fo'], MEDIA = ['songs', 'movies'];
+// In the order guests see them. Their names are in guest-words.js
+export const CATS = { songs: ['emotional', 'party', 'workout', 'chill', 'other'], movies: ['action', 'comedy', 'romance', 'horror', 'family', 'other'] };
 export const CODE_OK = /^[a-hjkmnp-z2-9]{10}$/;
 
 // International digits for tel: and wa.me. 012-345 6789 -> 60123456789 (Malaysia when it starts with 0). '' = not a number
@@ -27,7 +29,7 @@ export const privateInfo = (page, unitId) => Object.fromEntries(PRIVATE
 export function publicPage(raw, { unitId, unit, property }) {
   const langs = Object.keys(LANGS).filter(l => l === 'en' || raw.langs?.includes(l));
   const p = { info: {}, contacts: {}, media: [], ...raw };
-  const media = p.media.filter(m => /^[\w-]{11}$/.test(m?.id || '') && MEDIA.includes(m.type)).map(m => ({ id: m.id, type: m.type, title: m.title || '' }));
+  const media = p.media.filter(m => /^[\w-]{11}$/.test(m?.id || '') && MEDIA.includes(m.type)).map(m => ({ id: m.id, type: m.type, cat: CATS[m.type].includes(m.cat) ? m.cat : 'other', title: m.title || '' }));
   return {
     property, unit, langs, media, hasPrivate: Object.keys(privateInfo(p, unitId)).length > 0,
     info: Object.fromEntries(langs.map(l => [l, Object.fromEntries(INFO.map(key => [key, infoText(p, unitId, l, key)]))])),

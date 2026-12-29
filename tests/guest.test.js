@@ -1,7 +1,7 @@
 // The guest endpoint against a small in-memory copy of the PMS's Firestore and a stand-in tenant portal.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { generateKeyPairSync } from 'node:crypto';
-import { phoneDigits, infoText, publicPage, LANGS } from '../src/lib/guest-page.js';
+import { phoneDigits, infoText, publicPage, LANGS, CATS } from '../src/lib/guest-page.js';
 import { WORDS } from '../src/lib/guest-words.js';
 
 describe('guest-page', () => {
@@ -21,6 +21,11 @@ describe('guest-page', () => {
     expect(publicPage({}, { unitId: 'u', unit: 'A', property: 'P' })).toMatchObject({ langs: ['en'], media: [], contacts: [], hasPrivate: false });
     const p = publicPage({ langs: ['xx', 'zh'], media: [{ id: '../../evil', type: 'songs' }, { id: 'aqz-KE-bpKQ', type: 'movies', title: 'A' }] }, {});
     expect(p.langs).toEqual(['en', 'zh']); expect(p.media).toHaveLength(1);
+  });
+  it('keeps a known category for its own list, else Others, and has a name for each', () => {
+    const media = [['songs', 'party'], ['songs', 'action'], ['movies', 'action'], ['movies', undefined]].map(([type, cat], i) => ({ id: `aqz-KE-bpK${i}`, type, cat }));
+    expect(publicPage({ media }, {}).media.map(m => m.cat)).toEqual(['party', 'other', 'action', 'other']);
+    for (const l of Object.keys(LANGS)) for (const c of [...CATS.songs, ...CATS.movies]) expect(WORDS[l][c]).toBeTruthy();
   });
   it('has every word in every language', () => { for (const l of Object.keys(LANGS)) expect(Object.keys(WORDS[l]).sort()).toEqual(Object.keys(WORDS.en).sort()); });
 });

@@ -1,7 +1,7 @@
 <template>
-  <main class="gp" v-if="page"><GuestView :page="page" :sign-in="signIn" :start-lang="lang" :start-secret="secret" @lang="keepLang" @signout="signOut" /></main>
+  <Transition name="gp" mode="out-in"><main class="gp" v-if="page"><GuestView :page="page" :sign-in="signIn" :start-lang="lang" :start-secret="secret" @lang="keepLang" @signout="signOut" /></main>
   <PageMessage v-else-if="error" :title="gone ? 'This page is not available' : 'We could not open the page'">{{ error }}<template #action><button v-if="!gone" type="button" @click="load">Try again</button></template></PageMessage>
-  <PageMessage v-else title="Opening…" />
+  <PageMessage v-else key="open" title="Opening…" /></Transition>
 </template>
 
 <script>
@@ -55,4 +55,7 @@ export default {
 
 <style scoped>
 .gp { height: 100vh; height: 100dvh; max-width: 520px; margin: 0 auto; background: #FAF6F3; }
+.gp-enter-active, .gp-leave-active { transition: opacity .2s; }
+.gp-enter-from, .gp-leave-to { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .gp-enter-active, .gp-leave-active { transition: none; } }
 </style>
