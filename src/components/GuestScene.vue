@@ -1,5 +1,5 @@
 <template>
-  <!-- The drawn header of the guest page: a building by the water. One picture for every property until each has its own photo. -->
+  <!-- The drawn header of the guest page: a building by the water. Shown behind the building photo while it loads, and when the property has none. -->
   <svg viewBox="0 0 342 206" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
     <defs><linearGradient :id="id" x2="0" y2="1"><stop stop-color="#F9A27F" /><stop offset="1" stop-color="#FFE3CF" /></linearGradient></defs>
     <rect width="342" height="206" :fill="`url(#${id})`" /><circle cx="82" cy="84" r="27" fill="#FFF4E4" />

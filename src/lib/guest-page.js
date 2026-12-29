@@ -1,12 +1,16 @@
 // lib/guest-page.js: reads the records the PMS writes (PMS Firestore; there: src/lib/guest-page.js and api/guest.js). This app never writes them.
 //   guestCodes/{code}        { propertyId, unitId, active }   a replaced code has active false
-//   guestPages/{propertyId}  langs [..]   info { <lang>: { welcome, wifi, times, bus, rules } }   unitInfo { <unitId>: { <lang>: {...} } }
-//     contacts { cs | bus | fo: { no, hrs, wa } }   media [{ id, type 'songs' | 'movies', cat, title }]   priv { wpw, note }   unitPriv { <unitId>: {...} }
+//   guestPages/{propertyId}  langs [..]   info { <lang>: { welcome, place, wifi, times, bus, rules } }   unitInfo { <unitId>: { <lang>: {...} } }
+//     contacts { cs | bus | fo: { no, hrs, wa } }   priv { wpw, note }   unitPriv { <unitId>: {...} }
+//   guestShared/media        { media [{ id, type 'songs' | 'movies', cat, title }] }   one list for every property
+//   guestPhotos/{propertyId} { fileId, v, type, data }   a small copy of the building photo on Portfolio > Properties (data: base64)
+//   properties/{propertyId}  name, photoFileId, location { lat, lng, approx } (the Property Map's pin), info { address, city }
+// 'place' = the building and what is in it; 'bus' = Transport (it was only the shuttle bus at first).
 // KEEP IN STEP with the PMS: these keys, LANGS, CATS and the shape of a code.
 export const LANGS = { en: 'English', ms: 'Bahasa Melayu', zh: '中文', ta: 'தமிழ்', ja: '日本語' };
-const INFO = ['welcome', 'wifi', 'times', 'bus', 'rules'], PRIVATE = ['wpw', 'note'], CONTACTS = ['cs', 'bus', 'fo'], MEDIA = ['songs', 'movies'];
+const INFO = ['welcome', 'place', 'wifi', 'times', 'bus', 'rules'], PRIVATE = ['wpw', 'note'], CONTACTS = ['cs', 'bus', 'fo'], MEDIA = ['songs', 'movies'];
 // In the order guests see them. Their names are in guest-words.js
-export const CATS = { songs: ['emotional', 'party', 'workout', 'chill', 'other'], movies: ['action', 'comedy', 'romance', 'horror', 'family', 'other'] };
+export const CATS = { songs: ['emotional', 'party', 'workout', 'chill', 'other'], movies: ['action', 'scifi', 'comedy', 'romance', 'drama', 'horror', 'family', 'other'] };
 export const CODE_OK = /^[a-hjkmnp-z2-9]{10}$/;
 
 // International digits for tel: and wa.me. 012-345 6789 -> 60123456789 (Malaysia when it starts with 0). '' = not a number
@@ -26,13 +30,16 @@ export const privateInfo = (page, unitId) => Object.fromEntries(PRIVATE
   .map(key => [key, page.unitPriv?.[unitId]?.[key] || page.priv?.[key] || '']).filter(([, v]) => v));
 
 // Everything a guest may see without signing in. Anything not listed here never leaves the server; hasPrivate only says there is more.
-export function publicPage(raw, { unitId, unit, property }) {
+// place = { photo, address, lat, lng, approx }: where the building is and the address of its photo ('' = the drawn header).
+export function publicPage(raw, { unitId, unit, property, place = {} }) {
   const langs = Object.keys(LANGS).filter(l => l === 'en' || raw.langs?.includes(l));
   const p = { info: {}, contacts: {}, media: [], ...raw };
   const media = p.media.filter(m => /^[\w-]{11}$/.test(m?.id || '') && MEDIA.includes(m.type)).map(m => ({ id: m.id, type: m.type, cat: CATS[m.type].includes(m.cat) ? m.cat : 'other', title: m.title || '' }));
   return {
-    property, unit, langs, media, hasPrivate: Object.keys(privateInfo(p, unitId)).length > 0,
+    property, unit, langs, media, photo: place.photo || '', place: { address: place.address || '', lat: place.lat, lng: place.lng, approx: place.approx === true }, hasPrivate: Object.keys(privateInfo(p, unitId)).length > 0,
     info: Object.fromEntries(langs.map(l => [l, Object.fromEntries(INFO.map(key => [key, infoText(p, unitId, l, key)]))])),
     contacts: CONTACTS.map(key => ({ key, no: p.contacts[key]?.no || '', hrs: p.contacts[key]?.hrs || '', digits: phoneDigits(p.contacts[key]?.no), wa: p.contacts[key]?.wa === true })).filter(c => c.digits)
   };
 }
+// What the page needs from properties/{id}; the photo's address is added by whoever serves it
+export const placeOf = p => ({ address: [p?.info?.address, p?.info?.city].filter((v, i, all) => v && !(i && all[0]?.includes(v))).join(', '), lat: p?.location?.lat, lng: p?.location?.lng, approx: p?.location?.approx === true });

@@ -4,7 +4,7 @@
     <!-- One page at a time. The key makes a change of page a transition: both are there for a moment, one on top of the other -->
     <div class="gv-stage"><Transition :name="motion" appear><div class="gv-page" :key="pageKey" :class="{ fresh: motion === 'gv-next' }" ref="pane">
       <template v-if="!lang">
-        <div class="gv-hero"><GuestScene /></div>
+        <div class="gv-hero"><GuestScene /><img v-if="page.photo && !photoBad" class="gv-photo" :src="page.photo" alt="" @load="$event.target.classList.add('in')" @error="photoBad = true"></div>
         <div class="gv-pick">
           <h1>{{ page.property }}</h1>
           <p>{{ w.pick }}</p>
@@ -13,10 +13,10 @@
       </template>
 
       <template v-else-if="view === 'home'">
-        <div class="gv-hero low"><GuestScene />
+        <div class="gv-hero low" :class="{ pic: page.photo && !photoBad }"><GuestScene /><img v-if="page.photo && !photoBad" class="gv-photo" :src="page.photo" alt="" @load="$event.target.classList.add('in')" @error="photoBad = true">
           <button type="button" class="gv-lang" v-if="page.langs.length > 1" :aria-label="`${w.pick}: ${names[lang]}`" @click="setLang('')"><i v-html="svg('globe')"></i>{{ names[lang] }}</button></div>
         <div class="gv-title">
-          <span class="gv-unit">{{ w.unit }} {{ page.unit }}</span>
+          <div class="gv-pills"><span class="gv-unit">{{ w.unit }} {{ page.unit }}</span><a class="gv-map" v-if="map" :href="map.url" target="_blank" rel="noopener"><i v-html="svg('pin')"></i>{{ w.map }}</a></div>
           <h1>{{ page.property }}</h1>
           <p class="gv-text" v-if="info.welcome">{{ info.welcome }}</p>
         </div>
@@ -48,12 +48,14 @@
             <Transition name="gv-fade"><div class="gv-none" v-if="list.length && !rows.length"><p role="status">{{ w.noMatch }}</p><button type="button" class="gv-plain" @click="clearSearch">{{ w.clear }}</button></div></Transition>
             <p v-if="!list.length">{{ w.empty }}</p>
           </template>
-          <p class="gv-box gv-text" v-else-if="view === 'bus'">{{ info.bus }}</p>
+          <div class="gv-box" v-else-if="view === 'bus'"><InfoText :text="info.bus" list icon="bus" /></div>
           <template v-else-if="view === 'stay'">
-            <div class="gv-box" v-for="(k, i) in stayKeys" :key="k" :style="{ '--i': i }"><h2>{{ w[k] }}</h2><p class="gv-text">{{ info[k] }}</p></div>
+            <div class="gv-box" v-for="(k, i) in stayKeys" :key="k" :style="{ '--i': i }"><h2>{{ w[k] }}</h2>
+              <a class="gv-spot" v-if="k === 'place' && spotMap" :href="map.url" target="_blank" rel="noopener" :aria-label="w.openMap"><iframe :src="spotMap" title="" tabindex="-1" loading="lazy"></iframe></a>
+              <InfoText :text="k === 'place' ? placeText : info[k]" :list="k === 'rules'" :icon="k === 'rules' ? 'check' : k === 'times' ? 'clock' : k" :map="map?.url" :map-word="w.openMap" /></div>
           </template>
           <template v-else-if="secret">
-            <div class="gv-box" v-for="(v, k, i) in secret" :key="k" :style="{ '--i': i }"><small>{{ w[k] }}</small><b class="gv-secret">{{ v }}</b></div>
+            <div class="gv-box" v-for="(v, k, i) in secret" :key="k" :style="{ '--i': i }"><small>{{ w[k] }}</small><b class="gv-secret" v-if="k === 'wpw'">{{ v }}</b><InfoText v-else class="gv-note" :text="v" /></div>
             <button type="button" class="gv-plain" @click="leave">{{ w.signOut }}</button>
           </template>
           <form v-else class="gv-form" novalidate @submit.prevent="submit">
@@ -85,27 +87,18 @@
 
 <script>
 import GuestScene from './GuestScene.vue';
+import InfoText from './InfoText.vue';
+import { svg } from '@/lib/guest-icons.js';
+import { infoLines, isAddress, mapOf } from '@/lib/info-lines.js';
 import { LANGS, CATS } from '@/lib/guest-page.js';
 import { WORDS } from '@/lib/guest-words.js';
-
-const ICONS = {
-  songs: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
-  movies: '<rect x="3" y="9" width="18" height="12" rx="2"/><path d="m3 9 1-5 17-2v3.5L3 9M8 3.7l2 4.2M14 3l2 4"/>',
-  stay: '<path d="M3 19v-9M3 16h18v3M21 16v-2a4 4 0 0 0-4-4h-6v6"/><circle cx="7" cy="12" r="2"/>',
-  bus: '<rect x="3" y="5" width="18" height="12" rx="2.5"/><path d="M3 11h18M9 5v6M15 5v6"/><circle cx="7.5" cy="18" r="2"/><circle cx="16.5" cy="18" r="2"/>',
-  key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l3 3"/>',
-  back: '<path d="m15 5-7 7 7 7"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>',
-  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
-  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
-  phone: '<path d="M5 3h4l2 5-2.5 1.5a11 11 0 0 0 6 6L16 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2z"/>'
-};
 
 const TILE = { songs: '#B23A48', movies: '#1E5F74', stay: '#8A5200', bus: '#4B4E8C' };
 // Accents don't matter in a search: "cafe" finds "Café"
 const plain = s => s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 export default {
-  components: { GuestScene },
+  components: { GuestScene, InfoText },
   props: {
     page: { type: Object, required: true },            // publicPage() in lib/guest-page.js
     signIn: { type: Function, required: true },        // async (bookingNo, password) -> { wpw, note }; throws with a message to show
@@ -113,11 +106,21 @@ export default {
     startSecret: { type: Object, default: null }       // already signed in on this phone
   },
   emits: ['lang', 'signout'],
-  data() { return { lang: this.page.langs.includes(this.startLang) ? this.startLang : this.page.langs.length === 1 ? this.page.langs[0] : '', view: 'home', motion: 'gv-next', q: '', cat: 'all', sheet: false, no: '', password: '', busy: false, error: '', secret: this.startSecret, names: LANGS }; },
+  data() { return { lang: this.page.langs.includes(this.startLang) ? this.startLang : this.page.langs.length === 1 ? this.page.langs[0] : '', view: 'home', motion: 'gv-next', q: '', cat: 'all', sheet: false, no: '', password: '', busy: false, error: '', secret: this.startSecret, photoBad: false, names: LANGS }; },
   computed: {
     w() { return WORDS[this.lang] || WORDS.en; },
     info() { return this.page.info[this.lang] || this.page.info.en || {}; },
-    stayKeys() { return ['wifi', 'times', 'rules'].filter(k => this.info[k]); },
+    stayKeys() { return ['place', 'wifi', 'times', 'rules'].filter(k => (k === 'place' ? this.placeText || this.spotMap : this.info[k])); },
+    // The address staff wrote, else the property's own from the PMS
+    written() { return infoLines(this.info.place).find(r => r.label && isAddress(r.label))?.value || ''; },
+    placeText() { const a = this.page.place.address; return [!this.written && a && `${this.w.address}: ${a}`, this.info.place].filter(Boolean).join('\n'); },
+    map() { return mapOf({ ...this.page.place, property: this.page.property, address: this.written || this.page.place.address }); },
+    // A small map picture (OpenStreetMap) when the property has an exact pin
+    spotMap() {
+      const s = this.map?.spot; if (!s) return '';
+      const d = .0035, box = [s.lng - d, s.lat - d * .55, s.lng + d, s.lat + d * .55].map(n => n.toFixed(5)).join(',');
+      return `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(box)}&layer=mapnik&marker=${s.lat},${s.lng}`;
+    },
     // A button with nothing behind it is left out
     tiles() {
       const has = t => this.page.media.some(m => m.type === t);
@@ -141,9 +144,9 @@ export default {
       });
     }
   },
-  watch: { 'page.langs'(l) { if (this.lang && !l.includes(this.lang)) this.lang = 'en'; }, q() { this.toTop(); } },
+  watch: { 'page.photo'() { this.photoBad = false; }, 'page.langs'(l) { if (this.lang && !l.includes(this.lang)) this.lang = 'en'; }, q() { this.toTop(); } },
   methods: {
-    svg(k) { return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>`; },
+    svg,
     setLang(l) { this.motion = l ? 'gv-next' : 'gv-prev'; this.lang = l; this.view = 'home'; if (l) this.$emit('lang', l); },
     async go(v) {
       const from = this.view;
@@ -186,16 +189,25 @@ export default {
 .gv-page { position: absolute; inset: 0; overflow-y: auto; scroll-behavior: smooth; background: #FAF6F3; }
 .gv-hero { position: relative; height: 200px; overflow: hidden; }
 .gv-hero.low { height: 116px; }
+.gv-hero.pic { height: 190px; }
 .gv-hero :deep(svg) { height: 100%; }
+.gv-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .35s; }
+.gv-photo.in { opacity: 1; }
 .gv-lang { position: absolute; top: 12px; right: 12px; display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 99px; background: #fff; font-size: 14px; font-weight: 600; }
 .gv-lang i { width: 17px; }
 .gv-pick { display: grid; gap: 10px; padding: 22px 20px; }
 .gv-pick h1, .gv-title h1 { font-size: 24px; line-height: 1.15; font-weight: 700; letter-spacing: -.01em; }
 .gv-pick p { color: var(--ink2); margin-bottom: 4px; }
 .gv-pick button { min-height: 56px; padding: 0 16px; border: 1px solid #E9DDD6; border-radius: 13px; background: #fff; text-align: left; font-size: 17px; font-weight: 600; }
-.gv-title { padding: 14px 18px 0; }
+.gv-title { padding: 8px 18px 0; }
 .gv-title p { color: var(--ink2); margin-top: 6px; }
-.gv-unit { display: inline-block; margin-bottom: 7px; padding: 3px 9px; border-radius: 7px; background: #FDEBE6; color: #A93B23; font-size: 14px; font-weight: 600; }
+.gv-pills { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; }
+.gv-map { display: inline-flex; align-items: center; gap: 5px; min-height: 44px; padding: 0 4px; color: #A93B23; font-size: 15px; font-weight: 600; text-decoration: none; }
+.gv-map i { width: 18px; }
+.gv-spot { display: block; height: 180px; margin: 8px 0 14px; border-radius: 11px; overflow: hidden; background: #E9DDD6; }
+.gv-spot iframe { width: 100%; height: 100%; border: 0; pointer-events: none; }
+.gv-note { margin-top: 8px; }
+.gv-unit { display: inline-block; padding: 3px 9px; border-radius: 7px; background: #FDEBE6; color: #A93B23; font-size: 14px; font-weight: 600; }
 .gv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; padding: 14px 16px 20px; }
 .gv-tile { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; gap: 10px; min-height: 106px; padding: 14px; border: 0; border-radius: 18px; text-align: left; font-size: 18px !important; font-weight: 650 !important; line-height: 1.2; overflow-wrap: anywhere; }
 .gv-tile:not(.wide) { color: #fff; }
@@ -232,7 +244,7 @@ export default {
 .gv-none .gv-plain { padding: 0 20px; }
 .gv-media b { display: block; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .gv-box { padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: #fff; }
-.gv-box h2 { margin-bottom: 4px; font-size: 16px; font-weight: 650; }
+.gv-box h2 { margin-bottom: 12px; font-size: 16px; font-weight: 650; }
 .gv-text { white-space: pre-line; overflow-wrap: anywhere; }
 .gv-secret { font-size: 19px; overflow-wrap: anywhere; user-select: all; white-space: pre-line; }
 .gv-form { display: grid; gap: 12px; }

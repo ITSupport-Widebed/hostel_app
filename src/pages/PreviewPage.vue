@@ -5,7 +5,7 @@
 <script>
 // The phone preview inside the PMS (Portfolio > Guest QR). The PMS sends the page being edited with postMessage; nothing is read or saved here.
 //   to the PMS:   { type: 'guest-preview-ready' }
-//   from the PMS: { type: 'guest-preview', key, page, unitId, unit, property }   page = the guestPages record; a new key starts again
+//   from the PMS: { type: 'guest-preview', key, page, unitId, unit, property, place }   page = the guestPages record; a new key starts again
 import GuestView from '@/components/GuestView.vue';
 import { publicPage, privateInfo } from '@/lib/guest-page.js';
 
@@ -32,5 +32,6 @@ export default {
 
 <style scoped>
 .pv { height: 100vh; height: 100dvh; background: #FAF6F3; }
+.pv :deep(*) { scrollbar-width: none; }   /* a phone shows no scroll bar */
 .pv > p { margin: 0; padding: 24px; text-align: center; }
 </style>

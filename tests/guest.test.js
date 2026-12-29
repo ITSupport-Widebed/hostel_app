@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { generateKeyPairSync } from 'node:crypto';
 import { phoneDigits, infoText, publicPage, LANGS, CATS } from '../src/lib/guest-page.js';
 import { WORDS } from '../src/lib/guest-words.js';
+import { infoLines, linkParts, mapOf } from '../src/lib/info-lines.js';
 
 describe('guest-page', () => {
   it('makes international numbers', () => {
@@ -30,6 +31,29 @@ describe('guest-page', () => {
   it('has every word in every language', () => { for (const l of Object.keys(LANGS)) expect(Object.keys(WORDS[l]).sort()).toEqual(Object.keys(WORDS.en).sort()); });
 });
 
+describe('info-lines', () => {
+  const rows = (t, o) => infoLines(t, o).map(r => [r.icon, r.label, r.value]);
+  it('finds the label and an icon in plain lines', () => {
+    expect(rows('Address: 183, Jalan Ampang\nSwimming pool: Level 8, 7:00 am to 9:00 pm\nGym: none\nManagement office: Level 9\nSecurity: 24/7\nSecurity deposit: RM300\nGroceries: Jaya Grocer\nFood court: The LINC\nHairdryer: Beside TV\nIron: Closet\nParking: L3-081\nOdd thing: x')
+      .map(r => r[0])).toEqual(['pin', 'pool', 'gym', 'office', 'shield', 'wallet', 'basket', 'food', 'dryer', 'iron', 'car', 'dot']);
+    expect(rows('泳池：8 楼')).toEqual([['pool', '泳池', '8 楼']]);
+  });
+  it('does not take a time or a web address for a label', () => {
+    expect(rows('7:00 am to 9:00 pm\nhttps://a.com/x')).toEqual([['', '', '7:00 am to 9:00 pm\nhttps://a.com/x']]);
+    expect(rows('Check-in: 3:00 pm')).toEqual([['clock', 'Check-in', '3:00 pm']]);
+  });
+  it('keeps a following line with its row, and gives each line of a list its own', () => {
+    expect(rows('Security deposit: RM300\nBack in 2 days: (cash: yes)\n\nBe kind').length).toBe(2 + 0);
+    expect(rows('LRT Ampang\n- MRT Ampang Park\nRapid KL Bus Service\nGrab', { list: true, icon: 'bus' })).toEqual([['train', '', 'LRT Ampang'], ['train', '', 'MRT Ampang Park'], ['bus', '', 'Rapid KL Bus Service'], ['car', '', 'Grab']]);
+  });
+  it('makes links of web addresses only', () => { expect(linkParts('See https://a.com/x. Or javascript:alert(1)')).toEqual([{ text: 'See ' }, { text: 'https://a.com/x', href: 'https://a.com/x' }, { text: '. Or javascript:alert(1)' }]); });
+  it('uses the exact pin, else the address', () => {
+    expect(mapOf({ property: 'P', address: '1 Road', lat: 3.1, lng: 101.7 })).toEqual({ url: 'https://www.google.com/maps/search/?api=1&query=3.1%2C101.7', spot: { lat: 3.1, lng: 101.7 } });
+    expect(mapOf({ property: 'P', address: '1 Road', lat: 3.1, lng: 101.7, approx: true })).toEqual({ url: 'https://www.google.com/maps/search/?api=1&query=P%2C%201%20Road', spot: null });
+    expect(mapOf({ property: 'P' })).toBe(null);
+  });
+});
+
 let docs, stay, handler, reads, writes;
 const enc = v => v === null ? { nullValue: null } : typeof v === 'boolean' ? { booleanValue: v } : typeof v === 'number' ? { integerValue: String(v) } : typeof v === 'string' ? { stringValue: v }
   : Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } };
@@ -44,7 +68,7 @@ async function fakeFetch(url, init = {}) {
   }
   if (init.method !== 'GET') { writes++; return json(500, {}); }
   reads++;
-  const d = docs[url.split('/documents/')[1]];
+  const d = docs[url.split('/documents/')[1].split('?')[0]];
   return d ? json(200, { fields: enc(d).mapValue.fields }) : json(404, {});
 }
 const call = async body => {
@@ -61,7 +85,8 @@ describe('api/guest', () => {
     vi.stubEnv('VITE_TENANT_PORTAL_URL', 'https://portal.test/'); vi.stubGlobal('fetch', fakeFetch);
     stay = null; reads = writes = 0;
     docs = { 'properties/p1': { name: 'Cove' }, 'units/u1': { propertyId: 'p1', unitCode: 'A-1' }, 'units/u2': { propertyId: 'p1', unitCode: 'A-2' },
-      'guestPages/p1': { langs: ['en', 'ms'], info: { en: { welcome: 'Hello' } }, priv: { wpw: 'pw-123' }, contacts: { fo: { no: '06-123 4567', hrs: '', wa: false } }, media: [], rev: 1 },
+      'guestPages/p1': { langs: ['en', 'ms'], info: { en: { welcome: 'Hello' } }, priv: { wpw: 'pw-123' }, contacts: { fo: { no: '06-123 4567', hrs: '', wa: false } }, media: [{ id: 'oldoldoldol', type: 'songs', title: 'Old' }], rev: 1 },
+      'guestShared/media': { media: [{ id: 'aqz-KE-bpKQ', type: 'songs', cat: 'party', title: 'Shared' }] },
       [`guestCodes/${A}`]: { propertyId: 'p1', unitId: 'u1', active: true }, [`guestCodes/${B}`]: { propertyId: 'p1', unitId: 'u2', active: true }, [`guestCodes/${OLD}`]: { propertyId: 'p1', unitId: 'u1', active: false },
       'offlineBookings/b1': { bookingNo: 'DM-1', unitId: 'u1', status: 'confirmed' } };
     handler = (await import('../api/guest.js')).default;
@@ -70,8 +95,17 @@ describe('api/guest', () => {
 
   it('opens a live code without private info, and reads it once for a busy lobby', async () => {
     const open = await call({ action: 'get', code: A });
-    expect(open.page).toMatchObject({ property: 'Cove', unit: 'A-1', hasPrivate: true }); expect(JSON.stringify(open)).not.toContain('pw-123');
+    expect(open.page).toMatchObject({ property: 'Cove', unit: 'A-1', hasPrivate: true, media: [{ title: 'Shared', cat: 'party' }] }); expect(open.page.media).toHaveLength(1); expect(JSON.stringify(open)).not.toContain('pw-123');
     const n = reads; await call({ action: 'get', code: A }); expect(reads).toBe(n); expect(writes).toBe(0);
+  });
+  it('gives the building photo only while it is the current one, and never its Drive id', async () => {
+    const pic = async code => { const o = { h: {} }; await handler({ method: 'GET', url: `/api/guest?photo=${code}&v=7` }, { setHeader(k, v) { o.h[k] = v; }, end(b) { o.body = b; }, status(s) { o.status = s; return this; }, json() { return this; } }); return o; };
+    docs['properties/p1'] = { name: 'Cove', photoFileId: 'drive-1', location: { lat: 2, lng: 102 } }; docs['guestPhotos/p1'] = { fileId: 'drive-1', v: 7, type: 'image/webp', data: 'aGk=' };
+    const open = await call({ action: 'get', code: A }); expect(open.page.photo).toBe(`/api/guest?photo=${A}&v=7`); expect(open.page.place).toMatchObject({ lat: 2, lng: 102 }); expect(JSON.stringify(open)).not.toContain('drive-1');
+    const p = await pic(A); expect(p.body.toString()).toBe('hi'); expect(p.h['Content-Type']).toBe('image/webp');
+    for (const c of [OLD, 'zzzzzzzzzz', '..%2Fusers']) expect((await pic(c)).status).toBe(404);
+    docs['guestPhotos/p1'].type = 'text/html'; expect((await pic(A)).status).toBe(404);
+    docs['properties/p1'].photoFileId = 'drive-2'; expect((await call({ action: 'get', code: B })).page.photo).toBe('');
   });
   it('refuses replaced, unknown and odd codes, and closed units', async () => {
     for (const code of [OLD, 'zzzzzzzzzz', '../users/dir', undefined, { a: 1 }]) expect((await call({ action: 'get', code })).status).toBe(404);

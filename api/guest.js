@@ -1,10 +1,11 @@
 // POST /api/guest   What a guest gets after scanning a unit's QR code. Reads the PMS's Firestore with a service account and never writes to it.
 //   { action: 'get', code }              -> { page }   only what publicPage() lists
+//   GET /api/guest?photo=<code>&v=..   -> the building photo (guestPhotos/{propertyId}, a copy the PMS makes)
 //   { action: 'private', code, token }   -> { info }   Wi-Fi password and unit note. token = a tenant portal session (the login itself is on the
 //                                           portal, api/tenant.js). Only when that booking is for this unit and today is inside the stay.
 // Codes and content are made in the PMS (Portfolio > Guest QR). Variables: PMS_ADMIN_JSON, VITE_TENANT_PORTAL_URL.
 import { createSign } from 'node:crypto';
-import { CODE_OK, publicPage, privateInfo } from '../src/lib/guest-page.js';
+import { CODE_OK, publicPage, privateInfo, placeOf } from '../src/lib/guest-page.js';
 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const b64 = v => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
@@ -46,25 +47,40 @@ async function bookings(bookingNo) {
 
 // ---- the two answers ----
 const gone = () => new HttpError(404, 'This QR code is no longer in use. Please ask the front office for help.');
-async function opened(code) {
+async function live(code) {
   if (typeof code !== 'string' || !CODE_OK.test(code)) throw gone();
   const c = await read(`guestCodes/${code}`);
   if (!c || c.active !== true) throw gone();
-  const [page, property, unit] = await Promise.all([read(`guestPages/${c.propertyId}`), read(`properties/${c.propertyId}`), read(`units/${c.unitId}`)]);
+  return c;
+}
+async function opened(code) {
+  const c = await live(code);
+  const [photo, page, shared, property, unit] = await Promise.all([read(`guestPhotos/${c.propertyId}?mask.fieldPaths=fileId&mask.fieldPaths=v`), read(`guestPages/${c.propertyId}`), read('guestShared/media'), read(`properties/${c.propertyId}`), read(`units/${c.unitId}`)]);
   if (!page || !property || property.active === false || !unit || unit.active === false) throw gone();
-  return { unitId: c.unitId, page, property, unit };
+  return { unitId: c.unitId, page: { ...page, media: shared?.media || [] }, property, unit,
+    // Only a copy of the photo the property has now
+    photo: photo?.fileId && photo.fileId === property.photoFileId ? `/api/guest?photo=${code}&v=${photo.v}` : '' };
 }
 
-const KEEP_MS = 30000;   // a scan reads four records; the answer is kept this long, so a busy lobby does not read them each time
+const KEEP_MS = 30000;   // a scan reads six records; the answer is kept this long, so a busy lobby does not read them each time
 const kept = new Map();
 async function get({ code }) {
   const hit = kept.get(code);
   if (hit && Date.now() - hit.at < KEEP_MS) return hit.answer;
   const o = await opened(code);
-  const answer = { page: publicPage(o.page, { unitId: o.unitId, unit: o.unit.unitCode || '', property: o.property.name || '' }) };
+  const answer = { page: publicPage(o.page, { unitId: o.unitId, unit: o.unit.unitCode || '', property: o.property.name || '', place: { ...placeOf(o.property), photo: o.photo } }) };
   if (kept.size > 500) kept.clear();
   kept.set(code, { at: Date.now(), answer });
   return answer;
+}
+
+// A new photo gets a new v, so phones may keep this one
+async function sendPhoto(code, res) {
+  const { propertyId } = await live(code), p = await read(`guestPhotos/${propertyId}`);
+  if (!p?.data || !/^image\/(webp|jpeg|png)$/.test(p.type)) throw new HttpError(404, 'No photo.');
+  res.setHeader('Content-Type', p.type); res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'public, max-age=604800');
+  res.statusCode = 200; res.end(Buffer.from(p.data, 'base64'));
 }
 
 async function showPrivate({ code, token }) {
@@ -86,6 +102,7 @@ async function showPrivate({ code, token }) {
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   try {
+    if (req.method === 'GET') return await sendPhoto(new URL(req.url, 'http://x').searchParams.get('photo'), res);
     if (req.method !== 'POST') throw new HttpError(405, 'POST only.');
     let b; try { b = (typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body) || {}; } catch { throw new HttpError(400, 'Bad request.'); }
     const run = b.action === 'get' ? get : b.action === 'private' ? showPrivate : null;
