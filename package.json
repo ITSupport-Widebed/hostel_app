@@ -1,0 +1,10 @@
+{
+  "name": "widebed-hostel-app",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "The page a guest opens by scanning a unit's QR code. Codes and content are managed in the PMS (Portfolio > Guest QR).",
+  "scripts": { "dev": "vite", "build": "vite build", "preview": "vite preview", "test": "vitest run" },
+  "dependencies": { "vue": "^3.5.22" },
+  "devDependencies": { "@vitejs/plugin-vue": "^6.0.10", "vite": "^8.3.4", "vitest": "^5.1.0" }
+}
