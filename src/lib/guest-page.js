@@ -3,7 +3,8 @@
 //   guestPages/{propertyId}  langs [..]   info { <lang>: { welcome, place, wifi, times, bus, rules } }   unitInfo { <unitId>: { <lang>: {...} } }
 //     priv { wpw, note }   unitPriv { <unitId>: {...} }
 //   guestShared/media        { media [{ id, type 'songs' | 'movies', cat, title }] }   one list for every property
-//   guestShared/contacts     { contacts { cs | bus | fo: { no, hrs, wa } } }   one set for every property; until it exists: guestPages' own older contacts
+//   guestShared/contacts     { contacts { cs | bus | fo: { no, hrs, wa } } }   for every property. guestPages/{propertyId}.contacts (same shape) = a property's own,
+//                              which wins contact by contact, together with its hours and WhatsApp tick
 //   guestPhotos/{propertyId} { fileId, v, type, data }   a small copy of the building photo on Portfolio > Properties (data: base64)
 //   properties/{propertyId}  name, photoFileId, location { lat, lng, approx } (the Property Map's pin), info { address, city }
 // 'place' = the building and what is in it; 'bus' = Transport (it was only the shuttle bus at first).
@@ -34,12 +35,13 @@ export const privateInfo = (page, unitId) => Object.fromEntries(PRIVATE
 // place = { photo, address, lat, lng, approx }: where the building is and the address of its photo ('' = no photo; the page then starts with the key card).
 export function publicPage(raw, { unitId, unit, property, place = {} }) {
   const langs = Object.keys(LANGS).filter(l => l === 'en' || raw.langs?.includes(l));
-  const p = { info: {}, contacts: {}, media: [], ...raw };
+  const p = { info: {}, media: [], ...raw };
+  const contact = key => { const own = p.contacts?.[key]; return (phoneDigits(own?.no) ? own : p.sharedContacts?.[key]) || {}; };
   const media = p.media.filter(m => /^[\w-]{11}$/.test(m?.id || '') && MEDIA.includes(m.type)).map(m => ({ id: m.id, type: m.type, cat: CATS[m.type].includes(m.cat) ? m.cat : 'other', title: m.title || '' }));
   return {
     property, unit, langs, media, photo: place.photo || '', place: { address: place.address || '', lat: place.lat, lng: place.lng, approx: place.approx === true }, hasPrivate: Object.keys(privateInfo(p, unitId)).length > 0,
     info: Object.fromEntries(langs.map(l => [l, Object.fromEntries(INFO.map(key => [key, infoText(p, unitId, l, key)]))])),
-    contacts: CONTACTS.map(key => ({ key, no: p.contacts[key]?.no || '', hrs: p.contacts[key]?.hrs || '', digits: phoneDigits(p.contacts[key]?.no), wa: p.contacts[key]?.wa === true })).filter(c => c.digits)
+    contacts: CONTACTS.map(key => { const c = contact(key); return { key, no: c.no || '', hrs: c.hrs || '', digits: phoneDigits(c.no), wa: c.wa === true }; }).filter(c => c.digits)
   };
 }
 // What the page needs from properties/{id}; the photo's address is added by whoever serves it

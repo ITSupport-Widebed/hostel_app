@@ -105,10 +105,10 @@ describe('api/guest', () => {
     expect(open.page).toMatchObject({ property: 'Cove', unit: 'A-1', hasPrivate: true, media: [{ title: 'Shared', cat: 'party' }] }); expect(open.page.media).toHaveLength(1); expect(JSON.stringify(open)).not.toContain('pw-123');
     const n = reads; await call({ action: 'get', code: A }); expect(reads).toBe(n); expect(writes).toBe(0);
   });
-  it('shows the shared contact numbers, and a property\'s own until those exist', async () => {
+  it('shows a property\'s own contact numbers, else the shared ones', async () => {
     expect((await call({ action: 'get', code: A })).page.contacts).toMatchObject([{ key: 'fo', no: '06-123 4567' }]);
-    docs['guestShared/contacts'] = { contacts: { cs: { no: '012-345 6789', hrs: '9 am', wa: true }, fo: { no: '', hrs: '', wa: false } } };
-    expect((await call({ action: 'get', code: B })).page.contacts).toEqual([{ key: 'cs', no: '012-345 6789', hrs: '9 am', digits: '60123456789', wa: true }]);
+    docs['guestShared/contacts'] = { contacts: { cs: { no: '012-345 6789', hrs: '9 am', wa: true }, fo: { no: '03-9999 9999', hrs: 'all day', wa: true } } };
+    expect((await call({ action: 'get', code: B })).page.contacts).toEqual([{ key: 'cs', no: '012-345 6789', hrs: '9 am', digits: '60123456789', wa: true }, { key: 'fo', no: '06-123 4567', hrs: '', digits: '6061234567', wa: false }]);
   });
   it('gives the building photo only while it is the current one, and never its Drive id', async () => {
     const pic = async code => { const o = { h: {} }; await handler({ method: 'GET', url: `/api/guest?photo=${code}&v=7` }, { setHeader(k, v) { o.h[k] = v; }, end(b) { o.body = b; }, status(s) { o.status = s; return this; }, json() { return this; } }); return o; };

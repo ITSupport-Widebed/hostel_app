@@ -57,7 +57,7 @@ async function opened(code) {
   const c = await live(code);
   const [photo, page, shared, contacts, property, unit] = await Promise.all([read(`guestPhotos/${c.propertyId}?mask.fieldPaths=fileId&mask.fieldPaths=v`), read(`guestPages/${c.propertyId}`), read('guestShared/media'), read('guestShared/contacts'), read(`properties/${c.propertyId}`), read(`units/${c.unitId}`)]);
   if (!page || !property || property.active === false || !unit || unit.active === false) throw gone();
-  return { unitId: c.unitId, page: { ...page, media: shared?.media || [], contacts: (contacts || page).contacts || {} }, property, unit,
+  return { unitId: c.unitId, page: { ...page, media: shared?.media || [], sharedContacts: contacts?.contacts || {} }, property, unit,
     // Only a copy of the photo the property has now
     photo: photo?.fileId && photo.fileId === property.photoFileId ? `/api/guest?photo=${code}&v=${photo.v}` : '' };
 }
