@@ -98,11 +98,11 @@
     </div></Transition>
 
     <!-- The video plays here, in the middle of the screen. Some owners allow it on YouTube only: then a link to it -->
-    <Transition name="gv-play"><div class="gv-over mid" v-if="playing" @click.self="back" @keydown.esc="back">
+    <Transition name="gv-play" @after-enter="ready = true"><div class="gv-over mid" v-if="playing" @click.self="back" @keydown.esc="back">
       <div class="gv-player" role="dialog" aria-modal="true" :aria-label="playing.title">
         <header><h2>{{ playing.title }}</h2><button type="button" ref="stop" :aria-label="w.close" @click="back"><i v-html="svg('x')"></i></button></header>
-        <div class="gv-video"><iframe v-if="!blocked" ref="video" :src="videoUrl" :title="playing.title" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" @load="listen"></iframe>
-          <div v-else><p role="status">{{ w.noPlay }}</p><a :href="`https://www.youtube.com/watch?v=${playing.id}`" target="_blank" rel="noopener">{{ w.openYt }}</a></div></div>
+        <div class="gv-video" :style="{ backgroundImage: blocked ? 'none' : `url(https://i.ytimg.com/vi/${playing.id}/mqdefault.jpg)` }"><iframe v-if="ready && !blocked" ref="video" :src="videoUrl" :title="playing.title" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" @load="listen"></iframe>
+          <div v-else-if="blocked"><p role="status">{{ w.noPlay }}</p><a :href="`https://www.youtube.com/watch?v=${playing.id}`" target="_blank" rel="noopener">{{ w.openYt }}</a></div></div>
       </div>
     </div></Transition>
   </div>
@@ -131,7 +131,7 @@ export default {
     steps: Boolean                                     // the phone's Back button closes what is open (not in the PMS's preview: it shares the PMS's history)
   },
   emits: ['lang', 'signout'],
-  data() { return { lang: this.page.langs.includes(this.startLang) ? this.startLang : this.page.langs.length === 1 ? this.page.langs[0] : '', view: 'home', motion: 'gv-next', q: '', cat: 'all', sheet: false, no: '', password: '', busy: false, error: '', secret: this.startSecret, photoBad: false, playing: null, blocked: false, seen: false, copied: false, keys: false, names: LANGS }; },
+  data() { return { lang: this.page.langs.includes(this.startLang) ? this.startLang : this.page.langs.length === 1 ? this.page.langs[0] : '', view: 'home', motion: 'gv-next', q: '', cat: 'all', sheet: false, no: '', password: '', busy: false, error: '', secret: this.startSecret, photoBad: false, playing: null, ready: false, blocked: false, seen: false, copied: false, keys: false, names: LANGS }; },
   computed: {
     w() { return WORDS[this.lang] || WORDS.en; },
     info() { return this.page.info[this.lang] || this.page.info.en || {}; },
@@ -184,7 +184,7 @@ export default {
   },
   watch: { 'page.photo'() { this.photoBad = false; }, 'page.langs'(l) { if (this.lang && !l.includes(this.lang)) this.lang = 'en'; }, q() { this.toTop(); } },
   mounted() { window.addEventListener('message', this.fromVideo); if (this.steps) window.addEventListener('popstate', this.popped); },
-  unmounted() { window.removeEventListener('message', this.fromVideo); window.removeEventListener('popstate', this.popped); clearTimeout(this.leaving); },
+  unmounted() { window.removeEventListener('message', this.fromVideo); window.removeEventListener('popstate', this.popped); clearTimeout(this.leaving); clearTimeout(this.readyTimer); },
   methods: {
     svg,
     setLang(l) { this.motion = l ? 'gv-next' : 'gv-prev'; this.lang = l; this.view = 'home'; if (l) this.$emit('lang', l); },
@@ -209,13 +209,17 @@ export default {
     toTop() { this.$refs.pane?.scrollTo(0, 0); },
     pickCat(c, e) { this.cat = c; this.toTop(); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' }); },
     clearSearch() { this.q = ''; this.$refs.find?.focus(); },
-    async play(m, e) { this.step(); this.opener = e.currentTarget; this.blocked = false; this.playing = m; await this.$nextTick(); this.$refs.stop?.focus({ preventScroll: true }); },
-    async stop() { this.playing = null; await this.$nextTick(); this.opener?.focus({ preventScroll: true }); },
+    // The player reads its size once, when it starts. So it starts after the popup has stopped moving (the timer: should the browser skip the motion)
+    async play(m, e) { this.step(); this.opener = e.currentTarget; this.blocked = this.ready = false; this.playing = m; clearTimeout(this.readyTimer); this.readyTimer = setTimeout(() => { this.ready = true; }, 600); await this.$nextTick(); this.$refs.stop?.focus({ preventScroll: true }); },
+    async stop() { clearTimeout(this.readyTimer); this.playing = null; await this.$nextTick(); this.opener?.focus({ preventScroll: true }); },
     // YouTube's player tells what happens in it once asked. 101, 150: the owner does not allow it outside YouTube; 100: removed or private
-    listen() { this.$refs.video?.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), YT); },
+    listen() { this.fitVideo(); setTimeout(this.fitVideo, 1500); this.$refs.video?.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), YT); },
+    // One pixel more and back: the player measures itself again and fills the popup
+    fitVideo() { const f = this.$refs.video; if (f) { f.style.height = 'calc(100% + 2px)'; setTimeout(() => { f.style.height = ''; }, 80); } },
     fromVideo(e) {
       if (!this.playing || e.origin !== YT || e.source !== this.$refs.video?.contentWindow) return;
       let d; try { d = JSON.parse(e.data); } catch { return; }
+      if (d.event === 'onReady') this.fitVideo();
       if (d.event === 'onError' && [100, 101, 150].includes(Number(d.info?.errorCode ?? d.info))) this.blocked = true;
     },
     async submit() {
@@ -384,8 +388,8 @@ div.gv-key { min-height: 128px; justify-content: flex-end; }
 .gv-player header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 12px 12px 18px; }
 .gv-player h2 { min-width: 0; font-size: 17px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .gv-player header button { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border: 0; border-radius: 24px; background: var(--bg); }
-.gv-video { aspect-ratio: 16 / 9; background: #000; color: #fff; }
-.gv-video iframe { display: block; width: 100%; height: 100%; border: 0; }
+.gv-video { aspect-ratio: 16 / 9; background: #000 center / cover; color: #fff; overflow: hidden; }
+.gv-video iframe { display: block; width: 100%; height: calc(100% + 1px); border: 0; }
 .gv-video > div { display: grid; place-content: center; justify-items: center; gap: 14px; height: 100%; padding: 16px; text-align: center; }
 .gv-video a { display: grid; place-items: center; min-height: 46px; padding: 0 20px; border-radius: 11px; background: #fff; color: var(--a); font-weight: 600; text-decoration: none; }
 .gv-contact { padding: 12px 0; border-top: 1px solid var(--line); }
