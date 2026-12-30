@@ -64,14 +64,15 @@
               <InfoText :text="k === 'place' ? placeText : info[k]" :list="k === 'rules'" :icon="k === 'rules' ? 'check' : k === 'times' ? 'clock' : k" :map="map?.url" :map-word="w.openMap" /></div>
           </template>
           <template v-else-if="secret">
-            <div class="gv-box dark gv-stay"><div><small>{{ w.unit }}</small><b class="gv-unit">{{ page.unit }}</b></div>
+            <div class="gv-box dark gv-stay"><div class="gv-mine"><div><small>{{ w.unit }}</small><b class="gv-unit">{{ page.unit }}</b></div><img class="gv-logo" src="/logo-mark.png" alt="Widebed" width="56" height="56"></div>
               <div v-if="secret.wpw && network"><small>{{ w.network }}</small><b>{{ network }}</b></div>
               <template v-if="secret.wpw"><div><small>{{ w.wpw }}</small><b class="gv-secret">{{ secret.wpw }}</b></div>
-                <button type="button" class="gv-copy" @click="copy(secret.wpw)"><i v-html="svg(copied ? 'check' : 'copy')"></i><span aria-live="polite">{{ copied ? w.copied : w.copy }}</span></button></template></div>
+                <button type="button" class="gv-copy" @click="copy(secret.wpw)"><i :key="copied" v-html="svg(copied ? 'check' : 'copy')"></i><span aria-live="polite">{{ copied ? w.copied : w.copy }}</span></button></template></div>
             <div class="gv-box" v-if="secret.note" style="--i: 1"><small>{{ w.note }}</small><InfoText class="gv-note" :text="secret.note" /></div>
             <button type="button" class="gv-plain" @click="leave">{{ w.signOut }}</button>
           </template>
           <form v-else class="gv-form" novalidate @submit.prevent="submit">
+            <div class="gv-brand"><img class="gv-logo" src="/logo-mark.png" alt="Widebed" width="88" height="88"><b>{{ usual }}</b><span>{{ w.unit }} {{ page.unit }}</span></div>
             <label>{{ w.booking }}<input v-model.trim="no" autocomplete="username" autocapitalize="characters" spellcheck="false" placeholder="DM-015"></label>
             <small>{{ w.hint }}</small>
             <div class="gv-pass"><label for="gv-pw">{{ w.password }}</label><input id="gv-pw" v-model="password" :type="seen ? 'text' : 'password'" autocomplete="current-password" autocapitalize="off" spellcheck="false"><button type="button" aria-controls="gv-pw" :aria-pressed="seen" @click="seen = !seen">{{ seen ? w.hide : w.show }}</button></div>
@@ -135,10 +136,11 @@ export default {
     w() { return WORDS[this.lang] || WORDS.en; },
     info() { return this.page.info[this.lang] || this.page.info.en || {}; },
     photo() { return !!this.page.photo && !this.photoBad; },
+    usual() { return this.w.hello.replace('{p}', () => this.page.property); },
     // The heading: what staff wrote as the welcome message, else "Welcome to" and the property's name
     // Where they wrote it only in English, other languages get the usual words in their own language
     hello() {
-      const usual = this.w.hello.replace('{p}', () => this.page.property), h = helloOf(this.info.welcome, usual);
+      const usual = this.usual, h = helloOf(this.info.welcome, usual);
       return this.lang !== 'en' && this.info.welcome === this.page.info.en?.welcome ? { ...h, title: usual } : h;
     },
     // What is inside Stay info, in a few words
@@ -161,7 +163,7 @@ export default {
       const on = { songs: has('songs'), movies: has('movies'), stay: this.stayKeys.length > 0, bus: !!this.info.bus };
       return TILES.filter(k => on[k]);
     },
-    art() { return !this.lang ? 'globe' : this.view === 'home' ? '' : this.view === 'my' ? 'key' : this.view; },
+    art() { return !this.lang ? 'globe' : this.view === 'home' || this.view === 'my' ? '' : this.view; },
     network() { return wifiName(this.info.wifi) || wifiName(this.page.info.en?.wifi); },
     pageKey() { return !this.lang ? 'pick' : this.view === 'my' && this.secret ? 'my-in' : this.view; },
     // ---- songs and movies ----
@@ -207,7 +209,7 @@ export default {
     toTop() { this.$refs.pane?.scrollTo(0, 0); },
     pickCat(c, e) { this.cat = c; this.toTop(); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' }); },
     clearSearch() { this.q = ''; this.$refs.find?.focus(); },
-    async play(m, e) { this.step(); this.opener = e.currentTarget; this.blocked = false; this.playing = m; await this.$nextTick(); this.$refs.stop?.focus(); },
+    async play(m, e) { this.step(); this.opener = e.currentTarget; this.blocked = false; this.playing = m; await this.$nextTick(); this.$refs.stop?.focus({ preventScroll: true }); },
     async stop() { this.playing = null; await this.$nextTick(); this.opener?.focus({ preventScroll: true }); },
     // YouTube's player tells what happens in it once asked. 101, 150: the owner does not allow it outside YouTube; 100: removed or private
     listen() { this.$refs.video?.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), YT); },
@@ -232,8 +234,9 @@ export default {
       this.copied = true; clearTimeout(this.copyTimer); this.copyTimer = setTimeout(() => { this.copied = false; }, 2500);
     },
     leave() { this.motion = 'gv-prev'; this.secret = null; this.$emit('signout'); },
-    async openSheet() { this.step(); this.sheet = true; await this.$nextTick(); this.$refs.shut?.focus(); },
-    async closeSheet() { this.sheet = false; await this.$nextTick(); this.$refs.contact?.focus(); },
+    // The popup is still below the screen when it gets the focus: without preventScroll the whole page jumps up to it
+    async openSheet() { this.step(); this.sheet = true; await this.$nextTick(); this.$refs.shut?.focus({ preventScroll: true }); },
+    async closeSheet() { this.sheet = false; await this.$nextTick(); this.$refs.contact?.focus({ preventScroll: true }); },
     // Tab stays inside the popup
     trap(e) {
       const all = [...this.$refs.sheet.querySelectorAll('a, button')], first = all[0], last = all[all.length - 1];
@@ -245,7 +248,7 @@ export default {
 </script>
 
 <style scoped>
-.gv { --a: #4B1528; --a2: #7A2B45; --blush: #F0C9B8; --tint: #F5E4DE; --ink: #1F1418; --ink2: #64565B; --bg: #F3EDEB; --line: #E0D8D8; --edge: #8C7F84; --lift: 0 1px 2px rgba(31, 20, 24, .06), 0 10px 24px -12px rgba(31, 20, 24, .18); --ease: cubic-bezier(.2, .7, .3, 1); position: relative; height: 100%; display: flex; flex-direction: column; color: var(--ink); font-family: 'Inter Tight Variable', system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif; font-size: 16px; line-height: 1.45; text-align: left; overflow: hidden; color-scheme: light; }
+.gv { --a: #4B1528; --a2: #7A2B45; --blush: #F0C9B8; --tint: #F5E4DE; --ink: #1F1418; --ink2: #64565B; --bg: #F3EDEB; --line: #E0D8D8; --edge: #8C7F84; --lift: 0 1px 2px rgba(31, 20, 24, .06), 0 10px 24px -12px rgba(31, 20, 24, .18); --ease: cubic-bezier(.2, .7, .3, 1); position: relative; height: 100%; display: flex; flex-direction: column; color: var(--ink); font-family: 'Inter Tight Variable', system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif; font-size: 16px; line-height: 1.45; text-align: left; overflow: hidden; overflow: clip; color-scheme: light; -webkit-tap-highlight-color: transparent; }
 /* The background: warm light from below and the rings of the key card. The top stays plain, as the headings there stick while a list scrolls */
 .gv { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='520' fill='none' stroke='%237A2B45' stroke-width='1.2'%3E%3Ccircle cx='260' cy='260' r='20' stroke-opacity='0.300'/%3E%3Ccircle cx='260' cy='260' r='39' stroke-opacity='0.278'/%3E%3Ccircle cx='260' cy='260' r='58' stroke-opacity='0.256'/%3E%3Ccircle cx='260' cy='260' r='77' stroke-opacity='0.233'/%3E%3Ccircle cx='260' cy='260' r='96' stroke-opacity='0.211'/%3E%3Ccircle cx='260' cy='260' r='115' stroke-opacity='0.189'/%3E%3Ccircle cx='260' cy='260' r='134' stroke-opacity='0.167'/%3E%3Ccircle cx='260' cy='260' r='153' stroke-opacity='0.144'/%3E%3Ccircle cx='260' cy='260' r='172' stroke-opacity='0.122'/%3E%3Ccircle cx='260' cy='260' r='191' stroke-opacity='0.100'/%3E%3Ccircle cx='260' cy='260' r='210' stroke-opacity='0.078'/%3E%3Ccircle cx='260' cy='260' r='229' stroke-opacity='0.056'/%3E%3Ccircle cx='260' cy='260' r='248' stroke-opacity='0.033'/%3E%3C/svg%3E") right -230px bottom -190px no-repeat, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='520' fill='none' stroke='%237A2B45' stroke-width='1.2'%3E%3Ccircle cx='260' cy='260' r='20' stroke-opacity='0.170'/%3E%3Ccircle cx='260' cy='260' r='39' stroke-opacity='0.157'/%3E%3Ccircle cx='260' cy='260' r='58' stroke-opacity='0.145'/%3E%3Ccircle cx='260' cy='260' r='77' stroke-opacity='0.132'/%3E%3Ccircle cx='260' cy='260' r='96' stroke-opacity='0.120'/%3E%3Ccircle cx='260' cy='260' r='115' stroke-opacity='0.107'/%3E%3Ccircle cx='260' cy='260' r='134' stroke-opacity='0.094'/%3E%3Ccircle cx='260' cy='260' r='153' stroke-opacity='0.082'/%3E%3Ccircle cx='260' cy='260' r='172' stroke-opacity='0.069'/%3E%3Ccircle cx='260' cy='260' r='191' stroke-opacity='0.057'/%3E%3Ccircle cx='260' cy='260' r='210' stroke-opacity='0.044'/%3E%3Ccircle cx='260' cy='260' r='229' stroke-opacity='0.031'/%3E%3Ccircle cx='260' cy='260' r='248' stroke-opacity='0.019'/%3E%3C/svg%3E") left -330px top 44% no-repeat,
   radial-gradient(110% 55% at 100% 100%, #F4CDBC, rgba(244, 205, 188, 0) 72%), radial-gradient(80% 36% at 0 62%, #F3DCDA, rgba(243, 220, 218, 0)), var(--bg); }
@@ -258,7 +261,7 @@ export default {
 /* The ring is for people who move with the keyboard; a page that was opened by a tap shows none */
 .gv :focus-visible { outline: none; }
 .gv.kb :focus-visible { outline: 3px solid var(--a); outline-offset: 2px; }
-.gv-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; -webkit-mask-image: linear-gradient(#000 calc(100% - 14px), transparent); mask-image: linear-gradient(#000 calc(100% - 14px), transparent); }
+.gv-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; overflow: clip; -webkit-mask-image: linear-gradient(#000 calc(100% - 14px), transparent); mask-image: linear-gradient(#000 calc(100% - 14px), transparent); }
 .gv-page { position: absolute; inset: 0; overflow-y: auto; scroll-behavior: smooth; }
 .gv-hero { position: relative; display: flex; align-items: flex-start; gap: 14px; padding: 20px; }
 /* Dark at the top for the heading; the lower part melts into the page, so the photo has no edge */
@@ -267,6 +270,7 @@ export default {
 .gv-hello { position: relative; z-index: 1; flex: 1; min-width: 0; }
 .gv h1.gv-hello, .gv-hello h1 { font-size: 36px; line-height: 1.08; font-weight: 500; letter-spacing: -.035em; overflow-wrap: break-word; }
 .gv h1.gv-hello.long { font-size: 28px; line-height: 1.14; letter-spacing: -.025em; }
+@media (max-width: 350px) { .gv h1.gv-hello, .gv-hello h1 { font-size: 29px; } }
 .gv-hello p { margin-top: 8px; font-size: 17px; }
 .gv-tools { position: relative; z-index: 1; display: grid; justify-items: end; gap: 8px; }
 .gv-round { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 22px; background: #fff; color: var(--ink) !important; font-size: 15px !important; font-weight: 500 !important; text-decoration: none; }
@@ -281,8 +285,8 @@ div.gv-key { min-height: 128px; justify-content: flex-end; }
 .gv .gv-key-top { display: flex; justify-content: space-between; align-items: center; font-size: 17px; font-weight: 500; }
 .gv .gv-key-go { align-self: flex-start; padding: 7px 14px; border-radius: 18px; background: var(--blush); color: var(--a); font-weight: 600; }
 .gv-more { padding: 16px 20px 0; color: var(--ink2); }
-.gv-photo { --fade: linear-gradient(#000 42%, rgba(0, 0, 0, .9) 52%, rgba(0, 0, 0, .68) 63%, rgba(0, 0, 0, .36) 75%, rgba(0, 0, 0, .1) 87%, transparent 97%); -webkit-mask-image: var(--fade); mask-image: var(--fade); position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .35s; }
-.gv-photo.in { opacity: 1; }
+.gv-photo { --fade: linear-gradient(#000 42%, rgba(0, 0, 0, .9) 52%, rgba(0, 0, 0, .68) 63%, rgba(0, 0, 0, .36) 75%, rgba(0, 0, 0, .1) 87%, transparent 97%); -webkit-mask-image: var(--fade); mask-image: var(--fade); position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transform: scale(1.07); transform-origin: 50% 100%; transition: opacity .6s, transform 1.8s var(--ease); }
+.gv-photo.in { opacity: 1; transform: none; }
 .gv-pick { position: relative; display: grid; gap: 10px; padding: 0 20px 22px; }
 .gv-hero.pic + .gv-pick { margin-top: -118px; }
 .gv-pick button { min-height: 60px; padding: 0 20px; border: 0; border-radius: 20px; background: #fff; box-shadow: var(--lift); text-align: left; font-size: 18px; font-weight: 600; }
@@ -349,6 +353,13 @@ div.gv-key { min-height: 128px; justify-content: flex-end; }
 .gv-stay .gv-secret { font-size: 26px; }
 .gv-copy { display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 48px; border: 0; border-radius: 14px; background: var(--blush); color: var(--a) !important; font-weight: 600 !important; }
 .gv-copy i { width: 20px; }
+.gv-mine { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; }
+.gv-mine > div { min-width: 0; }
+.gv-logo { display: block; flex: none; border-radius: 50%; background: #fff; }
+.gv-brand { display: grid; justify-items: center; margin-bottom: 14px; text-align: center; overflow-wrap: anywhere; }
+.gv-brand b { margin-top: 12px; font-size: 22px; font-weight: 600; line-height: 1.2; letter-spacing: -.02em; }
+.gv-brand span { margin-top: 2px; font-size: 15px; color: var(--ink2); }
+@media (max-height: 700px) { .gv-brand .gv-logo { width: 60px; height: 60px; } .gv-brand b { margin-top: 8px; font-size: 19px; } .gv-brand { margin-bottom: 4px; } }
 .gv-form { display: grid; gap: 12px; }
 .gv-form label { display: grid; gap: 5px; font-size: 15px; font-weight: 600; }
 .gv-form input { width: 100%; height: 50px; padding: 0 14px; border: 1px solid var(--edge); border-radius: 14px; background: #fff; color: inherit; font: inherit; font-weight: 400; transition: border-color .2s, box-shadow .2s; }
@@ -386,13 +397,27 @@ div.gv-key { min-height: 128px; justify-content: flex-end; }
 .gv button, .gv-contact a, .gv-media { transition: transform .18s var(--ease), background-color .2s, border-color .2s, color .2s, opacity .2s; }
 .gv button:active, .gv-contact a:active, .gv-media:active { transform: scale(.97); }
 /* From page to page: forward comes in from the right, back from the left */
-.gv-next-enter-active, .gv-prev-enter-active { transition: transform .32s var(--ease), opacity .24s; }
-.gv-next-leave-active, .gv-prev-leave-active { transition: transform .32s var(--ease), opacity .18s; pointer-events: none; }
-.gv-next-enter-from, .gv-prev-leave-to { opacity: 0; transform: translateX(36px); }
-.gv-prev-enter-from, .gv-next-leave-to { opacity: 0; transform: translateX(-24px); }
+.gv-next-enter-active, .gv-prev-enter-active { transition: transform .42s var(--ease), opacity .3s; }
+.gv-next-leave-active, .gv-prev-leave-active { transition: transform .42s var(--ease), opacity .2s; pointer-events: none; }
+.gv-next-enter-from, .gv-prev-leave-to { opacity: 0; transform: translateX(48px); }
+.gv-prev-enter-from, .gv-next-leave-to { opacity: 0; transform: translateX(-28px) scale(.97); }
 /* Buttons and boxes of a page just opened come up one after another */
-.fresh .gv-pick button, .fresh .gv-key, .fresh .gv-tile, .fresh .gv-box { animation: gv-up .38s var(--ease) backwards; animation-delay: calc(60ms + var(--i, 0) * 45ms); }
-@keyframes gv-up { from { opacity: 0; transform: translateY(14px); } }
+.fresh .gv-hello, .fresh .gv-tools, .fresh .gv-more, .fresh .gv-pick button, .fresh .gv-key, .fresh .gv-tile, .fresh .gv-box, .fresh .gv-plain, .fresh .gv-form > *, .gv-contact { animation: gv-up .5s var(--ease) backwards; animation-delay: calc(60ms + var(--i, 0) * 55ms); }
+.fresh .gv-plain { --i: 2; }
+.gv-form > :nth-child(2) { --i: 1; } .gv-form > :nth-child(3) { --i: 2; } .gv-form > :nth-child(n + 4) { --i: 3; }
+.gv-contact:nth-child(3) { --i: 1; } .gv-contact:nth-child(n + 4) { --i: 2; }
+@keyframes gv-up { from { opacity: 0; transform: translateY(18px); } }
+.fresh .gv-brand .gv-logo, .fresh .gv-mine .gv-logo, .gv-copy i { animation: gv-dot .5s .12s cubic-bezier(.3, 1.4, .5, 1) backwards; }
+.gv-copy i { animation-delay: 0s; animation-duration: .3s; }
+@keyframes gv-dot { from { opacity: 0; transform: scale(.6); } }
+/* Light passes once over the key card */
+.gv-key, .gv-stay { position: relative; overflow: hidden; }
+.gv-key::before, .gv-stay::before { content: ''; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, .17) 50%, transparent 62%); transform: translateX(100%); pointer-events: none; }
+.fresh .gv-key::before, .fresh .gv-stay::before { animation: gv-light 1.2s .55s ease-in-out backwards; }
+@keyframes gv-light { from { transform: translateX(-100%); } }
+/* The faint drawing draws itself */
+.gv-art :deep(svg *) { animation: gv-draw 1.5s .15s ease-out backwards; }
+@keyframes gv-draw { from { stroke-dasharray: 80; stroke-dashoffset: 80; } to { stroke-dasharray: 80; stroke-dashoffset: 0; } }
 /* Songs and movies: filtered rows slide to their new place */
 .gv-row-enter-active { transition: transform .3s var(--ease), opacity .24s; transition-delay: calc(var(--i, 0) * 22ms); }
 .gv-row-move { transition: transform .3s var(--ease); }
@@ -413,6 +438,6 @@ div.gv-key { min-height: 128px; justify-content: flex-end; }
 .gv-play-enter-from .gv-player, .gv-play-leave-to .gv-player { transform: scale(.94); }
 /* For guests whose phone is set to reduce motion */
 @media (prefers-reduced-motion: reduce) {
-  .gv, .gv * { animation: none !important; transition-duration: .01ms !important; transition-delay: 0s !important; scroll-behavior: auto !important; }
+  .gv, .gv *, .gv *::before { animation: none !important; transition-duration: .01ms !important; transition-delay: 0s !important; scroll-behavior: auto !important; }
 }
 </style>
