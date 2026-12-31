@@ -190,7 +190,11 @@ export default {
       (v === 'home' ? this.$el.querySelector(`[data-go="${from}"]`) : this.$refs.back)?.focus({ preventScroll: true });
     },
     toTop() { this.$refs.pane?.scrollTo(0, 0); },
-    pickCat(c, e) { this.cat = c; this.toTop(); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' }); },
+    // Moves only the row of categories. scrollIntoView would also move the PMS's phone frame around this page
+    pickCat(c, e) {
+      const b = e.currentTarget, row = b.parentElement, at = b.getBoundingClientRect(), box = row.getBoundingClientRect();
+      this.cat = c; this.toTop(); row.scrollLeft += at.left + at.width / 2 - box.left - box.width / 2;
+    },
     clearSearch() { this.q = ''; this.$refs.find?.focus(); },
     // The player reads its size once, when it starts. So it starts after the popup has stopped moving (the timer: should the browser skip the motion)
     async play(m, e) { this.step(); this.opener = e.currentTarget; this.blocked = this.ready = false; this.playing = m; clearTimeout(this.readyTimer); this.readyTimer = setTimeout(() => { this.ready = true; }, 600); await this.$nextTick(); this.$refs.stop?.focus({ preventScroll: true }); },
