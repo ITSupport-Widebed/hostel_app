@@ -1,0 +1,161 @@
+<!doctype html>
+<!-- The page a unit's TV keeps open: /tv (31 Dec 2026). It shows a code; a guest who types it on their phone (Connect TV) can send songs and movies here.
+     TV browsers are old: one file, plain JavaScript from before 2015, no build. How it works: src/lib/tv.js -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Widebed TV</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; background: #2A0B16; color: #fff; font-family: system-ui, "Segoe UI", Roboto, "Noto Sans", Arial, sans-serif; overflow: hidden; cursor: none; }
+/* TVs may cut off the edges of a picture, so nothing sits near them */
+#idle { position: absolute; top: 0; right: 0; bottom: 0; left: 0; padding: 7vh 7vw; background: #4B1528; background: radial-gradient(circle at 88% 100%, #7A2B45, #4B1528 45%, #2A0B16); }
+#idle h1 { margin: 0; font-size: 7vh; line-height: 1.1; font-weight: 600; letter-spacing: -.02em; }
+#unit { margin: 1.5vh 0 0; font-size: 4vh; color: #F0C9B8; }
+#big { margin: 9vh 0 0; font-size: 5vh; line-height: 1.3; }
+#code { margin: 3vh 0 0; font-size: 15vh; line-height: 1.1; font-weight: 700; letter-spacing: .06em; font-family: Consolas, "Roboto Mono", monospace; }
+#more { margin: 4vh 0 0; font-size: 3.2vh; line-height: 1.6; color: #F0C9B8; }
+#ok { position: absolute; left: 7vw; bottom: 8vh; padding: 2.4vh 5vh; border: 0; border-radius: 6vh; background: #F0C9B8; color: #4B1528; font: inherit; font-size: 4vh; font-weight: 600; }
+#ok:focus { outline: .6vh solid #fff; outline-offset: .6vh; }
+#bad { position: absolute; right: 7vw; bottom: 9vh; font-size: 2.8vh; color: #F0C9B8; }
+#stage { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: #000; }
+#stage iframe { display: block; width: 100%; height: 100%; border: 0; }
+.off { display: none !important; }
+</style>
+</head>
+<body>
+<div id="stage" class="off"></div>
+<div id="idle">
+  <h1 id="name">Widebed TV</h1>
+  <p id="unit"></p>
+  <p id="big">Connecting…</p>
+  <p id="code" class="off"></p>
+  <p id="more"></p>
+  <button id="ok" type="button">Press OK to start</button>
+  <p id="bad" role="status"></p>
+</div>
+<script>
+(function () {
+  'use strict';
+  var YT = 'https://www.youtube-nocookie.com', KEY = 'wb.tv.key';
+  var $ = function (id) { return document.getElementById(id); };
+  var started = false;      // someone pressed OK: only then may a browser play sound
+  var known = 0, st = '';   // the last tap taken, and what became of it: sent to the server
+  var linked = false, frame = null, player = '', waiting = null, pressTimer = 0, timer = 0, asking = false, busyUntil = 0, fails = 0, soon = false;   // soon = there is something to tell the server now
+
+  function spaced(code) { return (code.slice(0, 3) + ' ' + code.slice(3)).toUpperCase(); }
+  function show(el, on) { el.className = on ? '' : 'off'; }
+  function text(id, s) { var el = $(id); if (el.textContent !== s) el.textContent = s; }
+  function lines(id, list) { var el = $(id), all = list.join('\n'); if (el.getAttribute('data-t') === all) return; el.setAttribute('data-t', all); el.textContent = ''; for (var i = 0; i < list.length; i++) { var d = document.createElement('div'); d.textContent = list[i]; el.appendChild(d); } }
+
+  // This TV's own key; its code comes from it. A new key = a new code: after a guest disconnects, or a day without a tap
+  function makeKey() { var a = new Uint8Array(16), s = ''; window.crypto.getRandomValues(a); for (var i = 0; i < 16; i++) s += (a[i] < 16 ? '0' : '') + a[i].toString(16); return s; }
+  function newKey() { key = makeKey(); try { localStorage.setItem(KEY, key); } catch (e) { /* not allowed */ } }
+  var key = '';
+  try { key = localStorage.getItem(KEY) || ''; } catch (e) { /* not allowed */ }
+  if (!/^[0-9a-f]{32}$/.test(key)) newKey();
+
+  // ---- asking the server ----
+  function ask() {
+    clearTimeout(timer);
+    if (asking) return;
+    asking = true; soon = false;
+    var x = new XMLHttpRequest(), done = false;
+    function end(ok) {
+      if (done) return;
+      done = true; asking = false;
+      fails = ok ? 0 : fails + 1;
+      text('bad', fails > 2 ? 'No internet. Trying again…' : '');
+      // Quick while the TV is in use, slower when nothing was sent for half an hour or the server can't be reached
+      timer = setTimeout(ask, soon && ok ? 50 : fails > 2 ? 10000 : linked && new Date().getTime() < busyUntil ? 2500 : 5000);
+    }
+    x.open('POST', '/api/guest'); x.setRequestHeader('Content-Type', 'application/json'); x.timeout = 15000;
+    x.onload = function () { var j = null; if (x.status === 200) { try { j = JSON.parse(x.responseText); } catch (e) { /* below */ } } if (j) take(j); end(!!j); };
+    x.onerror = x.ontimeout = x.onabort = function () { end(false); };
+    x.send(JSON.stringify({ action: 'tvPoll', key: key, got: known, st: st, ready: started }));
+  }
+  // Says so at once instead of at the next turn
+  function report(state) { if (st === state) return; st = state; hurry(); }
+  function hurry() { soon = true; if (!asking) { clearTimeout(timer); timer = setTimeout(ask, 50); } }
+
+  function take(j) {
+    if (j.renew) { if (frame) stop(); known = 0; st = ''; waiting = null; newKey(); return hurry(); }
+    linked = !!j.unit;
+    show($('code'), !linked && started);
+    if (!linked) {
+      if (frame) stop();
+      known = 0; st = '';
+      text('name', 'Widebed TV'); text('unit', ''); text('big', started ? 'Type this code on your phone' : 'Watch and listen with your phone');
+      text('code', spaced(j.code));
+      lines('more', started ? ['Scan the QR code in your unit, open Songs or Movies, then tap Connect TV.', 'Imbas kod QR di unit anda, buka Lagu atau Filem, kemudian tekan Sambung TV.', '扫描房内二维码，打开歌曲或电影，然后点击“连接电视”。'] : []);
+      return;
+    }
+    text('name', j.property); text('unit', j.unit); text('big', 'Watch and listen on this TV');
+    lines('more', ['Scan the QR code in your unit, pick a song or movie, then tap Play on TV.', 'Imbas kod QR di unit anda, pilih lagu atau filem, kemudian tekan Main di TV.', '扫描房内二维码，选择歌曲或电影，然后点击“在电视上播放”。', 'Another phone: Connect TV, code ' + spaced(j.code)]);
+    var n = j.now;
+    if (!n || n.seq === known) return;
+    if (j.late) { if (!frame) { known = n.seq; report('ended'); } return; }   // tapped long ago, while this TV was off
+    if (!started) { waiting = n; text('ok', 'Press OK to play'); return; }
+    obey(n);
+  }
+  function obey(n) {
+    known = n.seq; busyUntil = new Date().getTime() + 1800000; st = '';
+    if (n.do === 'stop') { stop(); report('ended'); }
+    else if (n.do === 'pause' && frame) { if (player === 'paused') report('paused'); else tell('pauseVideo'); }
+    else if (n.do === 'resume' && frame) { if (player === 'playing') report('playing'); else { watch(); tell('playVideo'); } }
+    else if (n.do === 'pause') report('ended');
+    else play(n.id);
+  }
+
+  // ---- the player: YouTube's own, told what to do with messages ----
+  function play(id) {
+    stop();
+    if (!/^[\w-]{11}$/.test(id)) return report('blocked');
+    var f = document.createElement('iframe');
+    f.setAttribute('allow', 'autoplay; encrypted-media; fullscreen'); f.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin'); f.title = 'Video';
+    f.src = YT + '/embed/' + id + '?autoplay=1&playsinline=1&rel=0&controls=0&fs=0&enablejsapi=1&origin=' + encodeURIComponent(location.origin);
+    f.onload = function () { if (frame === f) f.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), YT); };
+    frame = f; $('stage').appendChild(f); show($('stage'), true); show($('idle'), false);
+    report('loading'); watch();
+  }
+  function stop() { clearTimeout(pressTimer); frame = null; player = ''; $('stage').textContent = ''; show($('stage'), false); show($('idle'), true); show($('ok'), !started); }
+  function tell(what) { if (frame) frame.contentWindow.postMessage(JSON.stringify({ event: 'command', func: what, args: [] }), YT); }
+  // Not playing after a while: this browser wants a press on the remote first
+  function watch() {
+    clearTimeout(pressTimer);
+    pressTimer = setTimeout(function () { if (!frame) return; show($('idle'), true); show($('ok'), true); text('ok', 'Press OK to play'); $('ok').focus(); $('idle').style.zIndex = 2; report('press'); }, 12000);
+  }
+  function going() { clearTimeout(pressTimer); $('idle').style.zIndex = ''; show($('idle'), false); }
+  window.addEventListener('message', function (e) {
+    if (!frame || e.origin !== YT || e.source !== frame.contentWindow) return;
+    var d; try { d = JSON.parse(e.data); } catch (x) { return; }
+    if (d.event === 'onError') { stop(); return report('blocked'); }
+    var s = d.event === 'onStateChange' ? d.info : d.info && d.info.playerState;
+    if (s === 1) { player = 'playing'; going(); report('playing'); }
+    else if (s === 2) { player = 'paused'; going(); report('paused'); }
+    else if (s === 0) { stop(); report('ended'); }
+  });
+
+  // ---- the remote: OK, or a click where the TV shows a pointer ----
+  function pressed() {
+    if (!started) {
+      started = true;
+      try { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(function () {}); } catch (e) { /* older TVs */ }
+    }
+    show($('ok'), false);
+    if (waiting) { var n = waiting; waiting = null; if (n.seq !== known) obey(n); }
+    else if (frame) { going(); watch(); tell('playVideo'); }
+    else hurry();
+  }
+  $('ok').onclick = pressed;
+  document.addEventListener('keydown', function (e) { if ((e.keyCode === 13 || e.keyCode === 32) && document.activeElement !== $('ok') && $('ok').className !== 'off') pressed(); });
+  $('ok').focus();
+  ask();
+})();
+</script>
+</body>
+</html>

@@ -6,5 +6,5 @@
     ] },
     { "source": "/((?!preview$).*)", "headers": [{ "key": "Content-Security-Policy", "value": "frame-ancestors 'none'" }] }
   ],
-  "rewrites": [{ "source": "/((?!api/).*)", "destination": "/index.html" }]
+  "rewrites": [{ "source": "/tv", "destination": "/tv.html" }, { "source": "/((?!api/).*)", "destination": "/index.html" }]
 }

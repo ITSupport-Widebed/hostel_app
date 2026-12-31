@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 const localApi = () => ({
   name: 'local-api', apply: 'serve',
   configureServer(server) {
+    server.middlewares.use((req, res, next) => { if (/^\/tv\/?$/.test(req.url)) req.url = '/tv.html'; next(); });
     server.middlewares.use('/api/guest', (req, res) => {
       const chunks = [];
       req.on('data', c => chunks.push(c));

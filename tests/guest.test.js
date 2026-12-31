@@ -3,6 +3,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { generateKeyPairSync } from 'node:crypto';
 import { phoneDigits, infoText, publicPage, LANGS, CATS } from '../src/lib/guest-page.js';
 import { WORDS } from '../src/lib/guest-words.js';
+import { tvCodeOf, cleanTvCode } from '../src/lib/tv.js';
+import { tvStatus } from '../src/lib/tv-status.js';
 import { helloOf, infoLines, linkParts, mapOf } from '../src/lib/info-lines.js';
 
 describe('guest-page', () => {
@@ -70,7 +72,17 @@ const json = (status, body) => new Response(JSON.stringify(body), { status });
 async function fakeFetch(url, init = {}) {
   url = String(url);
   if (url.includes('oauth2')) return json(200, { access_token: 't', expires_in: 3600 });
-  if (init.method !== 'GET') { writes++; return json(500, {}); }
+  // The only writes allowed: connected TVs
+  if (init.method !== 'GET') {
+    writes++;
+    const w = JSON.parse(init.body).writes[0], path = (w.delete || w.update.name).split('/documents/')[1];
+    if (!url.endsWith(':commit') || !/^guestTvs\/[a-z0-9]{6}$/.test(path)) return json(500, {});
+    if (w.delete) { delete docs[path]; return json(200, {}); }
+    if (w.currentDocument.exists !== !!docs[path]) return json(409, {});
+    const val = v => 'integerValue' in v ? Number(v.integerValue) : 'mapValue' in v ? Object.fromEntries(Object.entries(v.mapValue.fields).map(([k, x]) => [k, val(x)])) : v.stringValue;
+    docs[path] ??= {}; for (const f of w.updateMask.fieldPaths) docs[path][f] = val(w.update.fields[f]);
+    return json(200, {});
+  }
   reads++;
   const d = docs[url.split('/documents/')[1].split('?')[0]];
   return d ? json(200, { fields: enc(d).mapValue.fields }) : json(404, {});
@@ -118,6 +130,47 @@ describe('api/guest', () => {
   it('refuses replaced, unknown and odd codes, and closed units', async () => {
     for (const code of [OLD, 'zzzzzzzzzz', '../users/dir', undefined, { a: 1 }]) expect((await call({ action: 'get', code })).status).toBe(404);
     docs['units/u1'].active = false; expect((await call({ action: 'get', code: A })).status).toBe(404);
+  });
+  describe('Play on TV', () => {
+    const KEY = 'a'.repeat(32), TV = tvCodeOf(KEY), song = 'aqz-KE-bpKQ', doc = () => docs[`guestTvs/${TV}`];
+    const cast = (act, id, code = A, tvCode = TV) => call({ action: 'tv', code, tvCode, do: act, id }), connect = (tvCode = TV, code = A) => call({ action: 'tvConnect', code, tvCode });
+    const poll = (o = {}) => call({ action: 'tvPoll', key: KEY, got: 0, st: '', ready: true, ...o });
+    it('can be connected only after OK was pressed on the TV, by the code on it', async () => {
+      expect(TV).toMatch(/^[a-hjkmnp-z2-9]{6}$/); expect(cleanTvCode(' ABC 234 ')).toBe('abc234'); for (const c of ['', 'abc', 'abc000', 'abc2345', '../users', null]) expect(cleanTvCode(c)).toBe('');
+      expect(await poll({ ready: false })).toEqual({ status: 200, code: TV }); expect(writes).toBe(0); expect((await connect()).status).toBe(409);
+      for (const key of ['', 'x', null, TV]) expect((await poll({ key })).status).toBe(400);
+      expect((await poll()).unit).toBe(''); expect((await cast('state')).status).toBe(409);   // on, but not connected yet
+      for (const [t, c, want] of [['zzzzzz', A, 409], ['../users', A, 409], [null, A, 409], [TV, OLD, 404]]) expect((await connect(t, c)).status).toBe(want);
+      expect(await connect(TV.toUpperCase())).toEqual({ status: 200, tvCode: TV }); expect(await poll()).toMatchObject({ property: 'Cove', unit: 'A-1', now: null });
+    });
+    it('does not connect a TV that is off', async () => { await poll(); doc().seenAt -= 200000; expect((await connect()).status).toBe(409); });
+    it('carries a tap from the phone to the TV and the answer back', async () => {
+      await poll(); await connect(); expect((await cast('state')).tv).toEqual({ now: null, got: 0, st: '', on: true });
+      const { now } = (await cast('play', song)).tv; expect(now).toMatchObject({ do: 'play', id: song, title: 'Shared' });
+      expect(await poll()).toMatchObject({ now, late: false });
+      await poll({ got: now.seq, st: 'playing' }); expect((await cast('state')).tv).toEqual({ now, got: now.seq, st: 'playing', on: true });
+      const again = (await cast('pause')).tv.now; expect(again).toMatchObject({ do: 'pause', id: song }); expect(again.seq).toBeGreaterThan(now.seq);
+      const n = writes; await poll({ got: now.seq, st: 'playing' }); expect(writes).toBe(n);   // nothing new: not written each time it asks
+    });
+    it('plays only what is on the list', async () => {
+      await poll(); await connect(); const n = writes;
+      for (const id of ['dQw4w9WgXcQ', '', undefined, { a: 1 }]) expect((await cast('play', id)).status).toBe(400);
+      expect((await cast('pause')).status).toBe(400); expect((await cast('delete')).status).toBe(400); expect((await cast('play', song, OLD)).status).toBe(404); expect(writes).toBe(n);
+    });
+    it('gives the TV a new code after Disconnect, and a day after the last tap', async () => {
+      await poll(); await connect(); expect((await cast('leave')).status).toBe(200);
+      expect((await cast('play', song)).status).toBe(409); expect((await connect()).status).toBe(409);
+      expect(await poll()).toEqual({ status: 200, renew: true }); expect(doc()).toBeUndefined();
+      await poll(); await connect(); doc().usedAt -= 90000000; expect((await cast('state')).status).toBe(409); expect((await poll({ ready: false })).renew).toBe(true);
+    });
+    it('does not start a video tapped long before the TV was on', async () => {
+      await poll(); await connect(); doc().now = { seq: Date.now() - 200000, do: 'play', id: song, title: 'x' }; expect((await poll()).late).toBe(true);
+    });
+    it('tells the phone what the TV does', () => {
+      const now = { seq: 5, do: 'play' }, of = (o, ms) => tvStatus({ now, got: 5, st: 'playing', on: true, ...o }, ms);
+      expect([of({}), of({ st: 'paused' }), of({ st: 'press' }), of({ st: 'loading' }), of({ st: 'blocked' }), of({ st: 'ended' }), of({ on: false }), of({ now: null })]).toEqual(['playing', 'paused', 'press', 'sending', 'blocked', 'off', 'fail', 'off']);
+      expect([of({ got: 4 }, 1000), of({ got: 4 }, 30000), of({ got: 4 })]).toEqual(['sending', 'fail', 'fail']);
+    });
   });
   it('has no staff actions', async () => { for (const action of ['load', 'save', 'codes', 'private', 'constructor']) expect((await call({ action, propertyId: 'p1' })).status).toBe(400); });
   it('does not show a guest what went wrong inside', async () => {

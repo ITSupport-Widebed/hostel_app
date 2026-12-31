@@ -1,6 +1,6 @@
 <template>
   <div class="gp">
-    <main class="gp-page" v-if="page && opened"><GuestView steps :page="page" :start-lang="lang" @lang="keepLang" /></main>
+    <main class="gp-page" v-if="page && opened"><GuestView steps :page="page" :start-lang="lang" @lang="keepLang" :cast="cast" :connect="connect" :connected="!!tvCode" /></main>
     <Transition name="gp"><PageMessage v-if="error" :title="gone ? 'This page is not available' : 'We could not open the page'">{{ error }}<template #action><button v-if="!gone" type="button" @click="load">Try again</button></template></PageMessage></Transition>
     <Transition name="wl"><WelcomeScreen v-if="!opened && !error" :page="page" :lang="helloLang" @click="enter" /></Transition>
   </div>
@@ -12,7 +12,7 @@ import GuestView from '@/components/GuestView.vue';
 import PageMessage from '@/components/PageMessage.vue';
 import WelcomeScreen from '@/components/WelcomeScreen.vue';
 
-const LANG = 'wb.guest.lang', SEEN = 'wb.guest.seen';
+const TV = 'wb.guest.tv', LANG = 'wb.guest.lang', SEEN = 'wb.guest.seen';
 const HELLO = 1900, HELLO_AGAIN = 900;   // how long the welcome stays, in ms; shorter when the same tab opens the page again. A tap skips it
 const saved = (box, key) => { try { return box.getItem(key) || ''; } catch { return ''; } };
 const keep = (box, key, v) => { try { if (v) box.setItem(key, v); else box.removeItem(key); } catch { /* private mode */ } };
@@ -28,9 +28,9 @@ async function post(url, body) {
 export default {
   components: { GuestView, PageMessage, WelcomeScreen },
   props: { code: { type: String, required: true } },
-  data: () => ({ page: null, error: '', gone: false, lang: saved(localStorage, LANG), opened: false }),
+  data: () => ({ page: null, error: '', gone: false, lang: saved(localStorage, LANG), opened: false, tvCode: '' }),
   computed: { helloLang() { const l = this.page?.langs || []; return l.includes(this.lang) ? this.lang : l.length === 1 ? l[0] : 'en'; } },
-  created() { this.load(); },
+  created() { const [code, tv] = saved(localStorage, TV).split(':'); if (code === this.code && tv) this.tvCode = tv; this.load(); },
   unmounted() { clearTimeout(this.timer); },
   methods: {
     async load() {
@@ -44,6 +44,15 @@ export default {
       } catch (e) { this.gone = e.status === 404; this.error = e.message; }
     },
     enter() { if (this.page) { clearTimeout(this.timer); this.opened = true; } },
+    // ---- the TV this phone is connected to, remembered together with the unit's code ----
+    keepTv(tvCode) { this.tvCode = tvCode; keep(localStorage, TV, tvCode && `${this.code}:${tvCode}`); },
+    async connect(tvCode) { this.keepTv((await post('/api/guest', { action: 'tvConnect', code: this.code, tvCode })).tvCode); },
+    // 'state', 'play' with a video's id, 'pause', 'resume', 'stop', 'leave'. 409 = the TV was disconnected meanwhile
+    async cast(act, id) {
+      const tvCode = this.tvCode;
+      try { const { tv } = await post('/api/guest', { action: 'tv', code: this.code, tvCode, do: act, id }); if (act === 'leave') this.keepTv(''); return tv; }
+      catch (e) { if (e.status === 409 && this.tvCode === tvCode) this.keepTv(''); throw e; }
+    },
     keepLang(l) { keep(localStorage, LANG, l); }
   }
 };

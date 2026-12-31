@@ -1,14 +1,18 @@
-// POST /api/guest   What a guest gets after scanning a unit's QR code. Reads the PMS's Firestore with a service account and never writes to it.
+// POST /api/guest   What a guest gets after scanning a unit's QR code. Reads the PMS's Firestore with a service account; it writes only guestTvs (connected TVs).
 //   { action: 'get', code }              -> { page }   only what publicPage() lists
+//   { action: 'tvConnect', code, tvCode }    -> { tvCode }   connects the TV that shows this code now (lib/tv.js); 409 = no such TV
+//   { action: 'tv', code, tvCode, do, id }   -> { tv }   'state', 'play' (id: a video on our list), 'pause', 'resume', 'stop', 'leave' = disconnect; 409 = not connected any more
+//   { action: 'tvPoll', key, got, st, ready }   -> { code, property, unit, now, late } or { renew }   the TV itself, from /tv: its code, and what to play once connected
 //   GET /api/guest?photo=<code>&v=..   -> the building photo (guestPhotos/{propertyId}, a copy the PMS makes)
 // Codes and content are made in the PMS (Portfolio > Guest QR). Variable: PMS_ADMIN_JSON.
 import { createSign } from 'node:crypto';
 import { CODE_OK, publicPage, placeOf } from '../src/lib/guest-page.js';
+import { tvCodeOf, cleanTvCode, TV_KEY, DOES, STATES, LATE_MS, SEEN_MS, FORGET_MS } from '../src/lib/tv.js';
 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const b64 = v => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
 
-// ---- Firestore over REST, read only ----
+// ---- Firestore over REST ----
 function adminKey() {
   try { const k = JSON.parse(process.env.PMS_ADMIN_JSON || ''); if (k.client_email && k.private_key && k.project_id) return k; } catch { /* below */ }
   throw new Error('PMS_ADMIN_JSON is missing or is not a service account.');
@@ -37,6 +41,11 @@ async function firestore(path, body) {
   return r.json();
 }
 async function read(path) { const d = await firestore(`/${path}`); return d && plain(d); }
+const enc = v => typeof v === 'number' ? { integerValue: String(v) } : typeof v === 'string' ? { stringValue: v } : { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } };
+const nameOf = path => `projects/${adminKey().project_id}/databases/(default)/documents/${path}`;
+const commit = write => firestore(':commit', { writes: [write] });
+// Changes only these fields. exists: true = never makes a record, false = never touches one that is there
+const patch = (path, data, exists = true) => commit({ update: { name: nameOf(path), fields: enc(data).mapValue.fields }, updateMask: { fieldPaths: Object.keys(data) }, currentDocument: { exists } });
 
 // ---- the answers ----
 const gone = () => new HttpError(404, 'This QR code is no longer in use. Please ask the front office for help.');
@@ -67,6 +76,52 @@ async function get({ code }) {
   return answer;
 }
 
+// ---- Play on TV (lib/tv.js) ----
+const lives = new Map();   // codes seen live, kept as long as a page is
+async function stillLive(code) {
+  const hit = lives.get(code);
+  if (hit && Date.now() - hit.at < KEEP_MS) return hit.c;
+  const c = await live(code);
+  if (lives.size > 500) lives.clear();
+  lives.set(code, { at: Date.now(), c });
+  return c;
+}
+const isOn = d => Date.now() - (d.seenAt || 0) < SEEN_MS;
+const over = d => !!d.gone || (!!d.unit && Date.now() - (d.usedAt || 0) > FORGET_MS);
+async function tvConnect({ code, tvCode }) {
+  const c = await stillLive(code), id = cleanTvCode(tvCode), d = id && await read(`guestTvs/${id}`);
+  if (!d || over(d) || !isOn(d)) throw new HttpError(409, 'No TV is showing this code.');
+  const [property, unit] = await Promise.all([read(`properties/${c.propertyId}`), read(`units/${c.unitId}`)]);
+  await patch(`guestTvs/${id}`, { property: String(property?.name || ''), unit: String(unit?.unitCode || '-'), usedAt: Date.now() });
+  return { tvCode: id };
+}
+async function tv({ code, tvCode, do: act, id }) {
+  if (!['state', 'leave', ...DOES].includes(act)) throw new HttpError(400, 'Bad request.');
+  await stillLive(code);
+  const path = `guestTvs/${cleanTvCode(tvCode) || 'none'}`, [d, shared] = await Promise.all([read(path), act === 'play' ? read('guestShared/media') : null]);
+  if (!d || !d.unit || over(d)) throw new HttpError(409, 'The TV is not connected.');
+  if (act === 'leave') { await patch(path, { gone: 1 }); return { tv: null }; }
+  let now = d.now || null;
+  if (act !== 'state') {
+    // Only videos staff put on the list
+    const m = act === 'play' ? (shared?.media || []).find(x => x.id === id && /^[\w-]{11}$/.test(x.id)) : now;
+    if (!m) throw new HttpError(400, 'That video is not on the list.');
+    now = { seq: Math.max(Date.now(), (now?.seq || 0) + 1), do: act, id: m.id, title: String(m.title || '') };
+    await patch(path, { now, usedAt: Date.now() });
+  }
+  return { tv: { now, got: d.got || 0, st: d.st || '', on: isOn(d) } };
+}
+// ready = someone pressed OK on this TV: from then on it can be connected
+async function tvPoll({ key, got, st, ready }) {
+  if (typeof key !== 'string' || !TV_KEY.test(key)) throw new HttpError(400, 'Bad request.');
+  const code = tvCodeOf(key), path = `guestTvs/${code}`, d = await read(path);
+  if (d && over(d)) { await commit({ delete: nameOf(path) }); return { renew: true }; }
+  if (!d && ready !== true) return { code };
+  const seen = { got: Number.isSafeInteger(got) && got > 0 ? got : 0, st: STATES.includes(st) ? st : '' };
+  if (!d || ((d.unit || ready === true) && (Date.now() - (d.seenAt || 0) > 60000 || seen.got !== (d.got || 0) || seen.st !== (d.st || '')))) await patch(path, { ...seen, seenAt: Date.now() }, !!d);
+  return { code, property: d?.property || '', unit: d?.unit || '', now: d?.now || null, late: !!d?.now && Date.now() - d.now.seq > LATE_MS };
+}
+
 // A new photo gets a new v, so phones may keep this one
 async function sendPhoto(code, res) {
   const { propertyId } = await live(code), p = await read(`guestPhotos/${propertyId}`);
@@ -82,7 +137,7 @@ export default async function handler(req, res) {
     if (req.method === 'GET') return await sendPhoto(new URL(req.url, 'http://x').searchParams.get('photo'), res);
     if (req.method !== 'POST') throw new HttpError(405, 'POST only.');
     let b; try { b = (typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body) || {}; } catch { throw new HttpError(400, 'Bad request.'); }
-    const run = b.action === 'get' ? get : null;
+    const run = b.action === 'get' ? get : b.action === 'tv' ? tv : b.action === 'tvConnect' ? tvConnect : b.action === 'tvPoll' ? tvPoll : null;
     if (!run) throw new HttpError(400, 'Unknown action.');
     res.status(200).json(await run(b));
   } catch (e) {

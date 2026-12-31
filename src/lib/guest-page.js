@@ -1,4 +1,4 @@
-// lib/guest-page.js: reads the records the PMS writes (PMS Firestore; there: src/lib/guest-page.js and api/guest.js). This app never writes them.
+// lib/guest-page.js: reads the records the PMS writes (PMS Firestore; there: src/lib/guest-page.js and api/guest.js). This app never writes them (guestTvs: see tv.js).
 //   guestCodes/{code}        { propertyId, unitId, active }   a replaced code has active false
 //   guestPages/{propertyId}  langs [..]   info { <lang>: { welcome, place, wifi, times, bus, rules } }   unitInfo { <unitId>: { <lang>: {...} } }
 //     priv { wpw, note }   unitPriv { <unitId>: {...} }   the Wi-Fi password and a note (parking); everyone who scans that unit's code sees them (31 Dec 2026)
