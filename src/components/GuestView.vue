@@ -88,17 +88,22 @@
       </div>
     </div></Transition>
 
-    <!-- Connect TV: the code on the TV's screen, typed once -->
+    <!-- Connect TV, once per phone: pick a TV on the same Wi-Fi and press OK on its remote, or type the code on its screen -->
     <Transition name="gv-pop"><div class="gv-over" v-if="tvBox" @click.self="back" @keydown.esc="back" @keydown.tab="trap">
       <form class="gv-sheet" ref="sheet" role="dialog" aria-modal="true" :aria-label="w.tvConnect" novalidate @submit.prevent="connectTv">
         <header><h2>{{ connected ? w.tvOn : w.tvConnect }}</h2><button type="button" ref="shutTv" :aria-label="w.close" @click="back"><i v-html="svg('x')"></i></button></header>
         <button type="button" class="gv-plain gv-wide" v-if="connected" :disabled="tvBusy" @click="leaveTv">{{ w.tvLeave }}</button>
         <template v-else>
           <ol><li>{{ w.tvStep1 }} <b>{{ tvAddress }}</b></li><li>{{ w.tvStep2 }}</li></ol>
+          <h3>{{ w.tvNear }}</h3>
+          <div class="gv-tvs" role="status">
+            <p v-if="tvAsking"><i v-html="svg('tv')"></i>{{ w.tvAllow }}</p>
+            <template v-else><button type="button" class="gv-plain" v-for="t in tvs" :key="t.id" :disabled="tvBusy" @click="pickTv(t.id)"><i v-html="svg('tv')"></i>{{ w.tvName }} {{ t.no }}</button><p v-if="!tvs.length">{{ w.tvLook }}</p></template>
+          </div>
           <label for="gv-tvcode">{{ w.tvCode }}</label>
           <input id="gv-tvcode" ref="tvInput" v-model="tvCode" maxlength="9" placeholder="ABC 234" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" :disabled="tvBusy" @input="tvBad = ''">
           <p class="gv-bad" role="alert" v-if="tvBad">{{ tvBad }}</p>
-          <button class="gv-copy" :disabled="tvBusy || !tvCode.trim()"><i v-html="svg('tv')"></i>{{ tvBusy ? w.tvSending : tvNext ? w.tvPlay : w.tvConnect }}</button>
+          <button class="gv-copy" :disabled="tvBusy || tvAsking || !tvCode.trim()"><i v-html="svg('tv')"></i>{{ tvBusy ? w.tvSending : tvNext ? w.tvPlay : w.tvConnect }}</button>
         </template>
       </form>
     </div></Transition>
@@ -135,12 +140,12 @@ export default {
     page: { type: Object, required: true },            // publicPage() in lib/guest-page.js
     startLang: { type: String, default: '' },
     cast: { type: Function, default: null },           // talks to the connected TV (GuestPage.vue); null = the PMS's preview, which has no TV
-    connect: { type: Function, default: null },
+    connect: { type: Function, default: null }, findTvs: { type: Function, default: null }, askTv: { type: Function, default: null },
     connected: Boolean,
     steps: Boolean                                     // the phone's Back button closes what is open (not in the PMS's preview: it shares the PMS's history)
   },
   emits: ['lang'],
-  data() { return { lang: this.page.langs.includes(this.startLang) ? this.startLang : this.page.langs.length === 1 ? this.page.langs[0] : '', view: 'home', motion: 'gv-next', q: '', cat: 'all', sheet: false, photoBad: false, playing: null, ready: false, blocked: false, tv: null, tvBox: false, tvNext: null, tvCode: '', tvBad: '', tvBusy: false, tvAddress: `${location.host}/tv`, copied: false, keys: false, names: LANGS, portal: PORTAL && `${PORTAL}/t/login` }; },
+  data() { return { lang: this.page.langs.includes(this.startLang) ? this.startLang : this.page.langs.length === 1 ? this.page.langs[0] : '', view: 'home', motion: 'gv-next', q: '', cat: 'all', sheet: false, photoBad: false, playing: null, ready: false, blocked: false, tv: null, tvBox: false, tvNext: null, tvCode: '', tvBad: '', tvBusy: false, tvs: [], tvAsking: '', tvAddress: `${location.host}/tv`, copied: false, keys: false, names: LANGS, portal: PORTAL && `${PORTAL}/t/login` }; },
   computed: {
     w() { return WORDS[this.lang] || WORDS.en; },
     info() { return this.page.info[this.lang] || this.page.info.en || {}; },
@@ -193,7 +198,7 @@ export default {
   },
   watch: { 'page.photo'() { this.photoBad = false; }, 'page.langs'(l) { if (this.lang && !l.includes(this.lang)) this.lang = 'en'; }, q() { this.toTop(); } },
   mounted() { window.addEventListener('message', this.fromVideo); if (this.steps) window.addEventListener('popstate', this.popped); if (this.connected) this.lookAtTv(this.tvTurn = 1); },
-  unmounted() { this.tvTurn = 0; clearTimeout(this.tvTimer); window.removeEventListener('message', this.fromVideo); window.removeEventListener('popstate', this.popped); clearTimeout(this.leaving); clearTimeout(this.readyTimer); },
+  unmounted() { this.tvTurn = 0; this.tvAsking = ''; this.tvBox = false; clearTimeout(this.tvTimer); clearTimeout(this.findTimer); window.removeEventListener('message', this.fromVideo); window.removeEventListener('popstate', this.popped); clearTimeout(this.leaving); clearTimeout(this.readyTimer); },
   methods: {
     svg,
     setLang(l) { this.motion = l ? 'gv-next' : 'gv-prev'; this.lang = l; this.view = 'home'; if (l) this.$emit('lang', l); },
@@ -244,18 +249,34 @@ export default {
     },
     async openTv(next, stepped) {
       if (!stepped) this.step();
-      this.tvNext = next; this.tvCode = this.tvBad = ''; this.tvBox = true;
-      await this.$nextTick(); (this.$refs.tvInput || this.$refs.shutTv)?.focus({ preventScroll: true });
+      this.tvNext = next; this.tvCode = this.tvBad = this.tvAsking = ''; this.tvs = []; this.tvBox = true; if (!this.connected) this.lookForTvs();
+      await this.$nextTick(); this.$refs.shutTv?.focus({ preventScroll: true });
     },
-    async closeTv() { this.tvBox = false; this.tvNext = null; await this.$nextTick(); this.$refs.tvOpener?.focus({ preventScroll: true }); },
+    async closeTv() { this.tvBox = false; this.tvAsking = ''; clearTimeout(this.findTimer); this.tvNext = null; await this.$nextTick(); this.$refs.tvOpener?.focus({ preventScroll: true }); },
+    // As long as the popup is open: a TV shows up a moment after its page was opened
+    async lookForTvs() {
+      clearTimeout(this.findTimer);
+      if (!document.hidden && !this.tvAsking) { try { const found = await this.findTvs(); if (!this.tvAsking) this.tvs = found; } catch { /* asked again below */ } }
+      if (this.tvBox && !this.connected) { clearTimeout(this.findTimer); this.findTimer = setTimeout(this.lookForTvs, 4000); }
+    },
+    async pickTv(id) {
+      this.tvAsking = id; this.tvBad = '';
+      try { if (await this.askTv(id, () => this.tvAsking === id)) this.joined(); }
+      catch (e) { if (this.tvAsking === id) this.tvBad = e.status === 409 ? this.w.tvDenied : this.w.tvFail; }
+      if (this.tvAsking === id) this.tvAsking = '';
+    },
+    // Connected: the popup closes, and the video they wanted plays
+    joined() {
+      const next = this.tvNext;
+      if (this.tvBox) this.back();
+      if (next) this.toTv('play', next); else this.lookAtTv(this.tvTurn = (this.tvTurn || 0) + 1);
+    },
     async connectTv() {
-      if (this.tvBusy || this.connected || !this.tvCode.trim()) return;
+      if (this.tvBusy || this.tvAsking || this.connected || !this.tvCode.trim()) return;
       this.tvBusy = true; this.tvBad = '';
       try {
         await this.connect(this.tvCode);
-        const next = this.tvNext;
-        if (this.tvBox) this.back();
-        if (next) this.toTv('play', next); else this.lookAtTv(this.tvTurn = (this.tvTurn || 0) + 1);
+        this.joined();
       } catch (e) { this.tvBad = e.status === 409 ? this.w.tvWrong : this.w.tvFail; }
       this.tvBusy = false;
     },
@@ -438,6 +459,13 @@ div.gv-key { min-height: 128px; justify-content: flex-end; }
 .gv-sheet ol { margin: 6px 0 16px; padding-left: 22px; }
 .gv-sheet li { padding: 4px 0; }
 .gv-sheet li b { overflow-wrap: anywhere; user-select: all; }
+.gv-sheet h3 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+.gv-tvs { display: grid; gap: 8px; margin-bottom: 18px; }
+.gv-tvs .gv-plain { display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 0 16px; border-color: var(--edge); font-size: 17px; }
+.gv-tvs p { color: var(--ink2); font-size: 15px; }
+.gv-tvs p:has(i) { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 13px; background: var(--tint); color: var(--a); font-weight: 600; }
+.gv-tvs p i { animation: gv-wait 1.4s ease-in-out infinite alternate; }
+@keyframes gv-wait { to { opacity: .35; } }
 .gv-sheet label { display: block; margin-bottom: 6px; font-weight: 600; }
 .gv-sheet input { width: 100%; height: 58px; padding: 0 16px; border: 1px solid var(--edge); border-radius: 14px; background: #fff; color: inherit; font: inherit; font-size: 26px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
 .gv-sheet input:focus { outline: 0; border-color: var(--a); box-shadow: 0 0 0 3px rgba(75, 21, 40, .16); }

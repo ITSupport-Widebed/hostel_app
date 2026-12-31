@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- The page a unit's TV keeps open: /tv (31 Dec 2026). It shows a code; a guest who types it on their phone (Connect TV) can send songs and movies here.
+<!-- The page a unit's TV keeps open: /tv (31 Dec 2026). It shows a code; a guest who types it on their phone (Connect TV), or picks this TV on the same Wi-Fi and presses OK here, can send songs and movies.
      TV browsers are old: one file, plain JavaScript from before 2015, no build. How it works: src/lib/tv.js -->
 <html lang="en">
 <head>
@@ -45,7 +45,7 @@ html, body { height: 100%; margin: 0; background: #2A0B16; color: #fff; font-fam
   var $ = function (id) { return document.getElementById(id); };
   var started = false;      // someone pressed OK: only then may a browser play sound
   var known = 0, st = '';   // the last tap taken, and what became of it: sent to the server
-  var linked = false, frame = null, player = '', waiting = null, pressTimer = 0, timer = 0, asking = false, busyUntil = 0, fails = 0, soon = false;   // soon = there is something to tell the server now
+  var linked = false, frame = null, player = '', waiting = null, pressTimer = 0, timer = 0, asking = false, busyUntil = 0, fails = 0, asked = 0, allow = 0, soon = false;   // asked = a phone waits for OK; allow = OK was pressed for it; soon = there is something to tell the server now
 
   function spaced(code) { return (code.slice(0, 3) + ' ' + code.slice(3)).toUpperCase(); }
   function show(el, on) { el.className = on ? '' : 'off'; }
@@ -76,7 +76,7 @@ html, body { height: 100%; margin: 0; background: #2A0B16; color: #fff; font-fam
     x.open('POST', '/api/guest'); x.setRequestHeader('Content-Type', 'application/json'); x.timeout = 15000;
     x.onload = function () { var j = null; if (x.status === 200) { try { j = JSON.parse(x.responseText); } catch (e) { /* below */ } } if (j) take(j); end(!!j); };
     x.onerror = x.ontimeout = x.onabort = function () { end(false); };
-    x.send(JSON.stringify({ action: 'tvPoll', key: key, got: known, st: st, ready: started }));
+    x.send(JSON.stringify({ action: 'tvPoll', key: key, got: known, st: st, ready: started, allow: allow }));
   }
   // Says so at once instead of at the next turn
   function report(state) { if (st === state) return; st = state; hurry(); }
@@ -84,23 +84,32 @@ html, body { height: 100%; margin: 0; background: #2A0B16; color: #fff; font-fam
 
   function take(j) {
     if (j.renew) { if (frame) stop(); known = 0; st = ''; waiting = null; newKey(); return hurry(); }
-    linked = !!j.unit;
+    linked = !!j.unit; allow = 0;
     show($('code'), !linked && started);
     if (!linked) {
       if (frame) stop();
       known = 0; st = '';
-      text('name', 'Widebed TV'); text('unit', ''); text('big', started ? 'Type this code on your phone' : 'Watch and listen with your phone');
+      text('name', 'Widebed TV ' + j.no); text('unit', ''); text('big', started ? 'Type this code on your phone' : 'Watch and listen with your phone');
       text('code', spaced(j.code));
       lines('more', started ? ['Scan the QR code in your unit, open Songs or Movies, then tap Connect TV.', 'Imbas kod QR di unit anda, buka Lagu atau Filem, kemudian tekan Sambung TV.', '扫描房内二维码，打开歌曲或电影，然后点击“连接电视”。'] : []);
-      return;
+      return request(j.ask);
     }
-    text('name', j.property); text('unit', j.unit); text('big', 'Watch and listen on this TV');
+    text('name', j.property); text('unit', j.unit + ' · TV ' + j.no); text('big', 'Watch and listen on this TV');
     lines('more', ['Scan the QR code in your unit, pick a song or movie, then tap Play on TV.', 'Imbas kod QR di unit anda, pilih lagu atau filem, kemudian tekan Main di TV.', '扫描房内二维码，选择歌曲或电影，然后点击“在电视上播放”。', 'Another phone: Connect TV, code ' + spaced(j.code)]);
+    request(j.ask);
     var n = j.now;
     if (!n || n.seq === known) return;
     if (j.late) { if (!frame) { known = n.seq; report('ended'); } return; }   // tapped long ago, while this TV was off
     if (!started) { waiting = n; text('ok', 'Press OK to play'); return; }
     obey(n);
+  }
+  // A phone on the same Wi-Fi wants this TV: someone in the room says yes with OK. Not while something plays
+  function request(a) {
+    if (a && started && !frame) {
+      asked = a.at; show($('code'), false); lines('more', ['Tekan OK untuk benarkan telefon ini.', '按 OK 允许此手机连接。']);
+      text('big', 'A phone from unit ' + a.unit + ' wants to use this TV'); text('ok', 'Press OK to allow');
+      if ($('ok').className === 'off') { show($('ok'), true); $('ok').focus(); }
+    } else if (asked) { asked = 0; if (!frame) show($('ok'), !started); }
   }
   function obey(n) {
     known = n.seq; busyUntil = new Date().getTime() + 1800000; st = '';
@@ -147,6 +156,7 @@ html, body { height: 100%; margin: 0; background: #2A0B16; color: #fff; font-fam
       try { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(function () {}); } catch (e) { /* older TVs */ }
     }
     show($('ok'), false);
+    if (asked) { allow = asked; asked = 0; return hurry(); }
     if (waiting) { var n = waiting; waiting = null; if (n.seq !== known) obey(n); }
     else if (frame) { going(); watch(); tell('playVideo'); }
     else hurry();

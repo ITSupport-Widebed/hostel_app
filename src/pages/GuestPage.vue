@@ -1,6 +1,6 @@
 <template>
   <div class="gp">
-    <main class="gp-page" v-if="page && opened"><GuestView steps :page="page" :start-lang="lang" @lang="keepLang" :cast="cast" :connect="connect" :connected="!!tvCode" /></main>
+    <main class="gp-page" v-if="page && opened"><GuestView steps :page="page" :start-lang="lang" @lang="keepLang" :cast="cast" :connect="connect" :find-tvs="findTvs" :ask-tv="askTv" :connected="!!tvCode" /></main>
     <Transition name="gp"><PageMessage v-if="error" :title="gone ? 'This page is not available' : 'We could not open the page'">{{ error }}<template #action><button v-if="!gone" type="button" @click="load">Try again</button></template></PageMessage></Transition>
     <Transition name="wl"><WelcomeScreen v-if="!opened && !error" :page="page" :lang="helloLang" @click="enter" /></Transition>
   </div>
@@ -47,6 +47,18 @@ export default {
     // ---- the TV this phone is connected to, remembered together with the unit's code ----
     keepTv(tvCode) { this.tvCode = tvCode; keep(localStorage, TV, tvCode && `${this.code}:${tvCode}`); },
     async connect(tvCode) { this.keepTv((await post('/api/guest', { action: 'tvConnect', code: this.code, tvCode })).tvCode); },
+    async findTvs() { return (await post('/api/guest', { action: 'tvFind', code: this.code })).tvs; },
+    // Asks a TV on the same Wi-Fi and waits until someone presses OK on its remote. going() = the guest is still waiting; false = they stopped
+    async askTv(id, going) {
+      const { ask } = await post('/api/guest', { action: 'tvAsk', code: this.code, id });
+      while (going()) {
+        await new Promise(r => setTimeout(r, 2000));
+        if (!going()) return false;
+        let r; try { r = await post('/api/guest', { action: 'tvAsked', code: this.code, ask }); } catch (e) { if (e.status) throw e; continue; }   // no internet for a moment
+        if (r.tvCode && going()) { this.keepTv(r.tvCode); return true; }
+      }
+      return false;
+    },
     // 'state', 'play' with a video's id, 'pause', 'resume', 'stop', 'leave'. 409 = the TV was disconnected meanwhile
     async cast(act, id) {
       const tvCode = this.tvCode;

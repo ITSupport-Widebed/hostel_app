@@ -1,13 +1,16 @@
 // POST /api/guest   What a guest gets after scanning a unit's QR code. Reads the PMS's Firestore with a service account; it writes only guestTvs (connected TVs).
 //   { action: 'get', code }              -> { page }   only what publicPage() lists
 //   { action: 'tvConnect', code, tvCode }    -> { tvCode }   connects the TV that shows this code now (lib/tv.js); 409 = no such TV
+//   { action: 'tvFind', code }               -> { tvs [{ id, no }] }   the TVs on the phone's own Wi-Fi that play nothing now; never their codes
+//   { action: 'tvAsk', code, id }            -> { ask }     asks that TV; someone presses OK on its remote
+//   { action: 'tvAsked', code, ask }         -> { tvCode }  '' = no OK yet; 409 = too late
 //   { action: 'tv', code, tvCode, do, id }   -> { tv }   'state', 'play' (id: a video on our list), 'pause', 'resume', 'stop', 'leave' = disconnect; 409 = not connected any more
-//   { action: 'tvPoll', key, got, st, ready }   -> { code, property, unit, now, late } or { renew }   the TV itself, from /tv: its code, and what to play once connected
+//   { action: 'tvPoll', key, got, st, ready, allow }   -> { code, no, property, unit, now, late, ask } or { renew }   the TV itself, from /tv: its code, and what to play once connected
 //   GET /api/guest?photo=<code>&v=..   -> the building photo (guestPhotos/{propertyId}, a copy the PMS makes)
 // Codes and content are made in the PMS (Portfolio > Guest QR). Variable: PMS_ADMIN_JSON.
-import { createSign } from 'node:crypto';
+import { createHmac, createSign, randomBytes } from 'node:crypto';
 import { CODE_OK, publicPage, placeOf } from '../src/lib/guest-page.js';
-import { tvCodeOf, cleanTvCode, TV_KEY, DOES, STATES, LATE_MS, SEEN_MS, FORGET_MS } from '../src/lib/tv.js';
+import { tvCodeOf, cleanTvCode, TV_KEY, DOES, STATES, LATE_MS, SEEN_MS, FORGET_MS, ASK_MS } from '../src/lib/tv.js';
 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const b64 = v => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
@@ -91,9 +94,51 @@ const over = d => !!d.gone || (!!d.unit && Date.now() - (d.usedAt || 0) > FORGET
 async function tvConnect({ code, tvCode }) {
   const c = await stillLive(code), id = cleanTvCode(tvCode), d = id && await read(`guestTvs/${id}`);
   if (!d || over(d) || !isOn(d)) throw new HttpError(409, 'No TV is showing this code.');
-  const [property, unit] = await Promise.all([read(`properties/${c.propertyId}`), read(`units/${c.unitId}`)]);
-  await patch(`guestTvs/${id}`, { property: String(property?.name || ''), unit: String(unit?.unitCode || '-'), usedAt: Date.now() });
+  await patch(`guestTvs/${id}`, { ...await namesOf(c), usedAt: Date.now() });
   return { tvCode: id };
+}
+async function namesOf(c) {
+  const [property, unit] = await Promise.all([read(`properties/${c.propertyId}`), read(`units/${c.unitId}`)]);
+  return { property: String(property?.name || ''), unit: String(unit?.unitCode || '-') };
+}
+// ---- the same Wi-Fi ----
+// Scrambled with our own key: neither an internet address nor a TV's code can be read back from it
+const scramble = s => createHmac('sha256', adminKey().private_key).update(s).digest('hex').slice(0, 32);
+// Vercel writes x-real-ip itself. IPv6 gives every device its own address; the first half is the home's
+function netOf(req) {
+  const ip = String(req.headers?.['x-real-ip'] || req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+  if (!ip) return '';
+  if (/^(::1|127\..*)$/.test(ip)) return scramble('net:local');
+  if (!ip.includes(':')) return scramble(`net:${ip}`);
+  const [a, b] = ip.split('::'), left = a.split(':'), right = b ? b.split(':') : [];
+  const all = b === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
+  return scramble(`net:${all.slice(0, 4).map(x => parseInt(x || '0', 16)).join(':')}`);
+}
+const tvId = code => scramble(`id:${code}`);
+const tvNo = code => 10 + parseInt(scramble(`no:${code}`).slice(0, 8), 16) % 90;   // TV 10 to TV 99, also on its screen
+async function near(req) {
+  const net = netOf(req);
+  if (!net) return [];
+  const rows = await firestore(':runQuery', { structuredQuery: { from: [{ collectionId: 'guestTvs' }], where: { fieldFilter: { field: { fieldPath: 'net' }, op: 'EQUAL', value: enc(net) } }, limit: 50 } });
+  return (rows || []).filter(r => r.document).map(r => ({ code: r.document.name.split('/').pop(), ...plain(r.document) })).filter(d => isOn(d) && !over(d));
+}
+const idle = d => !['loading', 'press', 'playing', 'paused'].includes(d.st);
+async function tvFind({ code }, req) {
+  await stillLive(code);
+  return { tvs: (await near(req)).filter(idle).slice(0, 8).map(d => ({ id: tvId(d.code), no: tvNo(d.code) })) };
+}
+async function tvAsk({ code, id }, req) {
+  const c = await stillLive(code), d = (await near(req)).find(x => idle(x) && tvId(x.code) === id);
+  if (!d) throw new HttpError(409, 'That TV is not on this Wi-Fi any more.');
+  const ask = { id: randomBytes(16).toString('hex'), at: Date.now(), ...await namesOf(c) };
+  await patch(`guestTvs/${d.code}`, { ask });
+  return { ask: ask.id };
+}
+async function tvAsked({ code, ask }, req) {
+  await stillLive(code);
+  const d = typeof ask === 'string' && ask && (await near(req)).find(x => x.ask?.id === ask);
+  if (!d || (d.allowed !== ask && Date.now() - d.ask.at > ASK_MS + 5000)) throw new HttpError(409, 'The TV did not allow it.');
+  return { tvCode: d.allowed === ask ? d.code : '' };
 }
 async function tv({ code, tvCode, do: act, id }) {
   if (!['state', 'leave', ...DOES].includes(act)) throw new HttpError(400, 'Bad request.');
@@ -112,14 +157,21 @@ async function tv({ code, tvCode, do: act, id }) {
   return { tv: { now, got: d.got || 0, st: d.st || '', on: isOn(d) } };
 }
 // ready = someone pressed OK on this TV: from then on it can be connected
-async function tvPoll({ key, got, st, ready }) {
+async function tvPoll({ key, got, st, ready, allow }, req) {
   if (typeof key !== 'string' || !TV_KEY.test(key)) throw new HttpError(400, 'Bad request.');
-  const code = tvCodeOf(key), path = `guestTvs/${code}`, d = await read(path);
+  const code = tvCodeOf(key), path = `guestTvs/${code}`, net = netOf(req);
+  let d = await read(path);
   if (d && over(d)) { await commit({ delete: nameOf(path) }); return { renew: true }; }
-  if (!d && ready !== true) return { code };
+  if (!d && ready !== true) return { code, no: tvNo(code) };
   const seen = { got: Number.isSafeInteger(got) && got > 0 ? got : 0, st: STATES.includes(st) ? st : '' };
-  if (!d || ((d.unit || ready === true) && (Date.now() - (d.seenAt || 0) > 60000 || seen.got !== (d.got || 0) || seen.st !== (d.st || '')))) await patch(path, { ...seen, seenAt: Date.now() }, !!d);
-  return { code, property: d?.property || '', unit: d?.unit || '', now: d?.now || null, late: !!d?.now && Date.now() - d.now.seq > LATE_MS };
+  if (!d || ((d.unit || ready === true) && (Date.now() - (d.seenAt || 0) > 60000 || seen.got !== (d.got || 0) || seen.st !== (d.st || '') || net !== (d.net || '')))) await patch(path, { ...seen, net, seenAt: Date.now() }, !!d);
+  let ask = ready === true && d?.ask && d.allowed !== d.ask.id && Date.now() - d.ask.at < ASK_MS ? d.ask : null;
+  // OK pressed on the remote, for the phone it was showing
+  if (ask && allow === ask.at) {
+    const yes = { allowed: ask.id, property: ask.property, unit: ask.unit, usedAt: Date.now() };
+    await patch(path, yes); d = { ...d, ...yes }; ask = null;
+  }
+  return { code, no: tvNo(code), ask: ask && { at: ask.at, unit: ask.unit }, property: d?.property || '', unit: d?.unit || '', now: d?.now || null, late: !!d?.now && Date.now() - d.now.seq > LATE_MS };
 }
 
 // A new photo gets a new v, so phones may keep this one
@@ -137,9 +189,9 @@ export default async function handler(req, res) {
     if (req.method === 'GET') return await sendPhoto(new URL(req.url, 'http://x').searchParams.get('photo'), res);
     if (req.method !== 'POST') throw new HttpError(405, 'POST only.');
     let b; try { b = (typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body) || {}; } catch { throw new HttpError(400, 'Bad request.'); }
-    const run = b.action === 'get' ? get : b.action === 'tv' ? tv : b.action === 'tvConnect' ? tvConnect : b.action === 'tvPoll' ? tvPoll : null;
+    const run = b.action === 'get' ? get : b.action === 'tv' ? tv : b.action === 'tvConnect' ? tvConnect : b.action === 'tvFind' ? tvFind : b.action === 'tvAsk' ? tvAsk : b.action === 'tvAsked' ? tvAsked : b.action === 'tvPoll' ? tvPoll : null;
     if (!run) throw new HttpError(400, 'Unknown action.');
-    res.status(200).json(await run(b));
+    res.status(200).json(await run(b, req));
   } catch (e) {
     // Unexpected errors are logged for us, never shown to a guest
     if (!e.status) console.error('[guest]', e);

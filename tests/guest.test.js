@@ -72,6 +72,10 @@ const json = (status, body) => new Response(JSON.stringify(body), { status });
 async function fakeFetch(url, init = {}) {
   url = String(url);
   if (url.includes('oauth2')) return json(200, { access_token: 't', expires_in: 3600 });
+  if (url.endsWith(':runQuery')) {
+    reads++; const f = JSON.parse(init.body).structuredQuery.where.fieldFilter;
+    return json(200, [{ readTime: 'x' }, ...Object.entries(docs).filter(([k, d]) => k.startsWith('guestTvs/') && d[f.field.fieldPath] === f.value.stringValue).map(([k, d]) => ({ document: { name: `projects/p/databases/(default)/documents/${k}`, fields: enc(d).mapValue.fields } }))]);
+  }
   // The only writes allowed: connected TVs
   if (init.method !== 'GET') {
     writes++;
@@ -87,9 +91,9 @@ async function fakeFetch(url, init = {}) {
   const d = docs[url.split('/documents/')[1].split('?')[0]];
   return d ? json(200, { fields: enc(d).mapValue.fields }) : json(404, {});
 }
-const call = async body => {
+const call = async (body, ip = '1.2.3.4') => {
   const out = {};
-  await handler({ method: 'POST', headers: {}, body }, { setHeader() {}, status(s) { out.status = s; return this; }, json(j) { Object.assign(out, j); return this; } });
+  await handler({ method: 'POST', headers: { 'x-real-ip': ip }, body }, { setHeader() {}, status(s) { out.status = s; return this; }, json(j) { Object.assign(out, j); return this; } });
   return out;
 };
 const A = 'abcdefghjk', B = 'abcdefghjm', OLD = 'abcdefghjn';
@@ -137,11 +141,37 @@ describe('api/guest', () => {
     const poll = (o = {}) => call({ action: 'tvPoll', key: KEY, got: 0, st: '', ready: true, ...o });
     it('can be connected only after OK was pressed on the TV, by the code on it', async () => {
       expect(TV).toMatch(/^[a-hjkmnp-z2-9]{6}$/); expect(cleanTvCode(' ABC 234 ')).toBe('abc234'); for (const c of ['', 'abc', 'abc000', 'abc2345', '../users', null]) expect(cleanTvCode(c)).toBe('');
-      expect(await poll({ ready: false })).toEqual({ status: 200, code: TV }); expect(writes).toBe(0); expect((await connect()).status).toBe(409);
+      expect(await poll({ ready: false })).toEqual({ status: 200, code: TV, no: expect.any(Number) }); expect(writes).toBe(0); expect((await connect()).status).toBe(409);
       for (const key of ['', 'x', null, TV]) expect((await poll({ key })).status).toBe(400);
       expect((await poll()).unit).toBe(''); expect((await cast('state')).status).toBe(409);   // on, but not connected yet
       for (const [t, c, want] of [['zzzzzz', A, 409], ['../users', A, 409], [null, A, 409], [TV, OLD, 404]]) expect((await connect(t, c)).status).toBe(want);
       expect(await connect(TV.toUpperCase())).toEqual({ status: 200, tvCode: TV }); expect(await poll()).toMatchObject({ property: 'Cove', unit: 'A-1', now: null });
+    });
+    describe('on the same Wi-Fi', () => {
+      const find = (ip, code = A) => call({ action: 'tvFind', code }, ip), ask = (id, ip) => call({ action: 'tvAsk', code: A, id }, ip), asked = (token, ip) => call({ action: 'tvAsked', code: A, ask: token }, ip);
+      it('connects once OK was pressed for that phone, and never tells the code before', async () => {
+        const { no } = await poll(); const { tvs } = await find(); expect(tvs).toEqual([{ id: expect.stringMatching(/^[0-9a-f]{32}$/), no }]); expect(JSON.stringify(tvs)).not.toContain(TV);
+        const { ask: token } = await ask(tvs[0].id); expect(await asked(token)).toEqual({ status: 200, tvCode: '' }); expect((await cast('state')).status).toBe(409);
+        const shown = (await poll()).ask; expect(shown).toEqual({ at: expect.any(Number), unit: 'A-1' }); expect(JSON.stringify(shown)).not.toContain(token);
+        expect((await poll({ allow: 1 })).unit).toBe(''); expect((await poll({ allow: shown.at, ready: false })).unit).toBe('');
+        expect(await poll({ allow: shown.at })).toMatchObject({ unit: 'A-1', property: 'Cove', ask: null });
+        expect(await asked(token)).toEqual({ status: 200, tvCode: TV }); expect((await cast('play', song)).status).toBe(200);
+        for (const t of ['x', '', null, { a: 1 }]) expect((await asked(t)).status).toBe(409);
+      });
+      it('finds nothing from another Wi-Fi, a TV that plays, is off or gone, or an old QR code', async () => {
+        await poll(); const id = (await find()).tvs[0].id;
+        expect((await find('9.9.9.9')).tvs).toEqual([]); expect((await ask(id, '9.9.9.9')).status).toBe(409); expect((await find('1.2.3.4', OLD)).status).toBe(404); expect((await ask('x')).status).toBe(409);
+        for (const o of [{ st: 'playing' }, { seenAt: 5 }, { gone: 1 }]) { const was = { ...doc() }; Object.assign(doc(), o); expect((await find()).tvs).toEqual([]); docs[`guestTvs/${TV}`] = was; }
+        expect(JSON.stringify(doc())).not.toContain('1.2.3.4');
+      });
+      it('stops asking after a minute; a second phone takes the place of the first', async () => {
+        await poll(); const id = (await find()).tvs[0].id, one = (await ask(id)).ask; doc().ask.at -= 70000;
+        expect((await poll()).ask).toBe(null); expect((await asked(one)).status).toBe(409);
+        const two = (await ask(id)).ask, at = (await poll()).ask.at; await poll({ allow: at }); expect((await asked(one)).status).toBe(409); expect((await asked(two)).tvCode).toBe(TV);
+      });
+      it('takes phones of one home for one Wi-Fi with IPv6 too', async () => {
+        await call({ action: 'tvPoll', key: KEY, got: 0, st: '', ready: true }, '2001:db8:1:2:aaaa::1'); expect((await find('2001:db8:1:2::9')).tvs).toHaveLength(1); expect((await find('2001:db8:1:3::9')).tvs).toEqual([]);
+      });
     });
     it('does not connect a TV that is off', async () => { await poll(); doc().seenAt -= 200000; expect((await connect()).status).toBe(409); });
     it('carries a tap from the phone to the TV and the answer back', async () => {
