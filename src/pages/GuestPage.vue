@@ -1,18 +1,20 @@
 <template>
   <div class="gp">
-    <main class="gp-page" v-if="page && opened"><GuestView steps :page="page" :start-lang="lang" @lang="keepLang" :cast="cast" :connect="connect" :find-tvs="findTvs" :ask-tv="askTv" :connected="!!tvCode" /></main>
+    <main class="gp-page" v-if="page && opened"><GuestView steps :start-view="startView" :start-cart="cart" @cart="keepCart" :page="page" :start-lang="startView ? helloLang : lang" @lang="keepLang" :cast="cast" :connect="connect" :find-tvs="findTvs" :ask-tv="askTv" :connected="!!tvCode" /></main>
     <Transition name="gp"><PageMessage v-if="error" :title="gone ? 'This page is not available' : 'We could not open the page'">{{ error }}<template #action><button v-if="!gone" type="button" @click="load">Try again</button></template></PageMessage></Transition>
-    <Transition name="wl"><WelcomeScreen v-if="!opened && !error" :page="page" :lang="helloLang" @click="enter" /></Transition>
+    <Transition name="wl"><AdScreen v-if="ad" :ads="page.ads" :lang="helloLang" @done="open('')" @shop="open('shop')" /></Transition>
+    <Transition name="wl"><WelcomeScreen v-if="!opened && !ad && !error" :page="page" :lang="helloLang" @click="enter" /></Transition>
   </div>
 </template>
 
 <script>
 // The page a guest opens by scanning a unit's QR code: /g/<code> (29 Dec 2026). No Firestore here: everything goes through api/guest.js.
+import AdScreen from '@/components/AdScreen.vue';
 import GuestView from '@/components/GuestView.vue';
 import PageMessage from '@/components/PageMessage.vue';
 import WelcomeScreen from '@/components/WelcomeScreen.vue';
 
-const TV = 'wb.guest.tv', LANG = 'wb.guest.lang', SEEN = 'wb.guest.seen';
+const CART = 'wb.guest.cart', TV = 'wb.guest.tv', LANG = 'wb.guest.lang', SEEN = 'wb.guest.seen';
 const HELLO = 1900, HELLO_AGAIN = 900;   // how long the welcome stays, in ms; shorter when the same tab opens the page again. A tap skips it
 const saved = (box, key) => { try { return box.getItem(key) || ''; } catch { return ''; } };
 const keep = (box, key, v) => { try { if (v) box.setItem(key, v); else box.removeItem(key); } catch { /* private mode */ } };
@@ -26,11 +28,11 @@ async function post(url, body) {
 }
 
 export default {
-  components: { GuestView, PageMessage, WelcomeScreen },
+  components: { AdScreen, GuestView, PageMessage, WelcomeScreen },
   props: { code: { type: String, required: true } },
-  data: () => ({ page: null, error: '', gone: false, lang: saved(localStorage, LANG), opened: false, tvCode: '' }),
+  data: () => ({ page: null, error: '', gone: false, lang: saved(localStorage, LANG), opened: false, ad: false, startView: '', cart: [], tvCode: '' }),
   computed: { helloLang() { const l = this.page?.langs || []; return l.includes(this.lang) ? this.lang : l.length === 1 ? l[0] : 'en'; } },
-  created() { const [code, tv] = saved(localStorage, TV).split(':'); if (code === this.code && tv) this.tvCode = tv; this.load(); },
+  created() { const [code, tv] = saved(localStorage, TV).split(':'); if (code === this.code && tv) this.tvCode = tv; try { const c = JSON.parse(saved(localStorage, CART)); if (c.code === this.code && Array.isArray(c.cart)) this.cart = c.cart; } catch { /* no cart yet */ } this.load(); },
   unmounted() { clearTimeout(this.timer); },
   methods: {
     async load() {
@@ -38,12 +40,16 @@ export default {
       try {
         const { page } = await post('/api/guest', { action: 'get', code: this.code });
         this.page = page;
+        for (const s of page.ads?.slides || []) new Image().src = s.img;   // on their way while the welcome shows
         this.timer = setTimeout(this.enter, saved(sessionStorage, SEEN) === this.code ? HELLO_AGAIN : HELLO);
         keep(sessionStorage, SEEN, this.code);
         document.title = `${page.property} · ${page.unit}`;
       } catch (e) { this.gone = e.status === 404; this.error = e.message; }
     },
-    enter() { if (this.page) { clearTimeout(this.timer); this.opened = true; } },
+    // The welcome, then the ads when staff turned them on, then the page. An ad's button can open the shop at once
+    enter() { if (!this.page || this.ad || this.opened) return; clearTimeout(this.timer); if (this.page.ads) this.ad = true; else this.opened = true; },
+    open(view) { this.startView = view; this.ad = false; this.opened = true; },
+    keepCart(cart) { this.cart = cart; keep(localStorage, CART, cart.length ? JSON.stringify({ code: this.code, cart }) : ''); },
     // ---- the TV this phone is connected to, remembered together with the unit's code ----
     keepTv(tvCode) { this.tvCode = tvCode; keep(localStorage, TV, tvCode && `${this.code}:${tvCode}`); },
     async connect(tvCode) { this.keepTv((await post('/api/guest', { action: 'tvConnect', code: this.code, tvCode })).tvCode); },

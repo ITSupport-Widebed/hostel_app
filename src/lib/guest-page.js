@@ -5,6 +5,9 @@
 //   guestShared/media        { media [{ id, type 'songs' | 'movies', cat, title }] }   one list for every property
 //   guestShared/contacts     { contacts { cs | bus | fo: { no, hrs, wa } } }   for every property. guestPages/{propertyId}.contacts (same shape) = a property's own,
 //                              which wins contact by contact, together with its hours and WhatsApp tick
+//   guestShared/shop         { on, no, items [{ id, name, price (sen), about, opts [..], img, out }] }   one shop for every property; no = the WhatsApp number orders go to (shop.js)
+//   guestShared/ads          { on, secs, skip, slides [{ id, img, name, go '' | 'shop' | https address }] }   shown after every scan (components/AdScreen.vue)
+//   guestImages/{id}         { type, data }   the pictures of both (data: base64)
 //   guestPhotos/{propertyId} { fileId, v, type, data }   a small copy of the building photo on Portfolio > Properties (data: base64)
 //   properties/{propertyId}  name, photoFileId, location { lat, lng, approx } (the Property Map's pin), info { address, city }
 // 'place' = the building and what is in it; 'bus' = Transport (it was only the shuttle bus at first).
@@ -14,6 +17,19 @@ const INFO = ['welcome', 'place', 'wifi', 'times', 'bus', 'rules'], CONTACTS = [
 // In the order guests see them. Their names are in guest-words.js
 export const CATS = { songs: ['emotional', 'party', 'workout', 'chill', 'other'], movies: ['action', 'scifi', 'comedy', 'romance', 'drama', 'horror', 'family', 'other'] };
 export const CODE_OK = /^[a-hjkmnp-z2-9]{10}$/;
+
+export const IMG_OK = /^[0-9a-f]{20}$/;
+const pic = id => (IMG_OK.test(id || '') ? `/api/guest?image=${id}` : '');
+// null = off, or nothing to show
+function shopOf(s) {
+  const to = phoneDigits(s?.no), items = (s?.items || []).filter(i => i?.id && i.name && Number.isInteger(i.price) && i.price > 0)
+    .map(i => ({ id: i.id, name: i.name, price: i.price, about: i.about || '', opts: Array.isArray(i.opts) ? i.opts : [], img: pic(i.img), out: i.out === true }));
+  return s?.on === true && to && items.length ? { to, items } : null;
+}
+function adsOf(a, shop) {
+  const slides = (a?.slides || []).filter(s => s?.id && pic(s.img)).map(s => ({ id: s.id, img: pic(s.img), name: s.name || '', go: s.go === 'shop' ? (shop ? 'shop' : '') : /^https:\/\//.test(s.go || '') ? s.go : '' }));
+  return a?.on === true && slides.length && a.secs > 0 ? { secs: a.secs, skip: a.skip >= 0 ? a.skip : 5, slides } : null;
+}
 
 // International digits for tel: and wa.me. 012-345 6789 -> 60123456789 (Malaysia when it starts with 0). '' = not a number
 export function phoneDigits(no) {
@@ -37,8 +53,9 @@ export function publicPage(raw, { unitId, unit, property, place = {} }) {
   const p = { info: {}, media: [], ...raw };
   const contact = key => { const own = p.contacts?.[key]; return (phoneDigits(own?.no) ? own : p.sharedContacts?.[key]) || {}; };
   const media = p.media.filter(m => /^[\w-]{11}$/.test(m?.id || '') && MEDIA.includes(m.type)).map(m => ({ id: m.id, type: m.type, cat: CATS[m.type].includes(m.cat) ? m.cat : 'other', title: m.title || '' }));
+  const shop = shopOf(p.shop);
   return {
-    property, unit, langs, media, photo: place.photo || '', place: { address: place.address || '', lat: place.lat, lng: place.lng, approx: place.approx === true }, wpw: ownOf(p, unitId, 'wpw'), note: ownOf(p, unitId, 'note'),
+    property, unit, langs, media, shop, ads: adsOf(p.ads, shop), photo: place.photo || '', place: { address: place.address || '', lat: place.lat, lng: place.lng, approx: place.approx === true }, wpw: ownOf(p, unitId, 'wpw'), note: ownOf(p, unitId, 'note'),
     info: Object.fromEntries(langs.map(l => [l, Object.fromEntries(INFO.map(key => [key, infoText(p, unitId, l, key)]))])),
     contacts: CONTACTS.map(key => { const c = contact(key); return { key, no: c.no || '', hrs: c.hrs || '', digits: phoneDigits(c.no), wa: c.wa === true }; }).filter(c => c.digits)
   };

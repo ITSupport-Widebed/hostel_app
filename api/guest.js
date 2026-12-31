@@ -6,10 +6,11 @@
 //   { action: 'tvAsked', code, ask }         -> { tvCode }  '' = no OK yet; 409 = too late
 //   { action: 'tv', code, tvCode, do, id }   -> { tv }   'state', 'play' (id: a video on our list), 'pause', 'resume', 'stop', 'leave' = disconnect; 409 = not connected any more
 //   { action: 'tvPoll', key, got, st, ready, allow }   -> { code, no, property, unit, now, late, ask } or { renew }   the TV itself, from /tv: its code, and what to play once connected
+//   GET /api/guest?image=<id>          -> a picture of the shop or the ads (guestImages/{id})
 //   GET /api/guest?photo=<code>&v=..   -> the building photo (guestPhotos/{propertyId}, a copy the PMS makes)
 // Codes and content are made in the PMS (Portfolio > Guest QR). Variable: PMS_ADMIN_JSON.
 import { createHmac, createSign, randomBytes } from 'node:crypto';
-import { CODE_OK, publicPage, placeOf } from '../src/lib/guest-page.js';
+import { CODE_OK, IMG_OK, publicPage, placeOf } from '../src/lib/guest-page.js';
 import { tvCodeOf, cleanTvCode, TV_KEY, DOES, STATES, LATE_MS, SEEN_MS, FORGET_MS, ASK_MS } from '../src/lib/tv.js';
 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
@@ -60,14 +61,14 @@ async function live(code) {
 }
 async function opened(code) {
   const c = await live(code);
-  const [photo, page, shared, contacts, property, unit] = await Promise.all([read(`guestPhotos/${c.propertyId}?mask.fieldPaths=fileId&mask.fieldPaths=v`), read(`guestPages/${c.propertyId}`), read('guestShared/media'), read('guestShared/contacts'), read(`properties/${c.propertyId}`), read(`units/${c.unitId}`)]);
+  const [photo, page, shared, contacts, shop, ads, property, unit] = await Promise.all([read(`guestPhotos/${c.propertyId}?mask.fieldPaths=fileId&mask.fieldPaths=v`), read(`guestPages/${c.propertyId}`), read('guestShared/media'), read('guestShared/contacts'), read('guestShared/shop'), read('guestShared/ads'), read(`properties/${c.propertyId}`), read(`units/${c.unitId}`)]);
   if (!page || !property || property.active === false || !unit || unit.active === false) throw gone();
-  return { unitId: c.unitId, page: { ...page, media: shared?.media || [], sharedContacts: contacts?.contacts || {} }, property, unit,
+  return { unitId: c.unitId, page: { ...page, media: shared?.media || [], sharedContacts: contacts?.contacts || {}, shop, ads }, property, unit,
     // Only a copy of the photo the property has now
     photo: photo?.fileId && photo.fileId === property.photoFileId ? `/api/guest?photo=${code}&v=${photo.v}` : '' };
 }
 
-const KEEP_MS = 30000;   // a scan reads eight records; the answer is kept this long, so a busy lobby does not read them each time
+const KEEP_MS = 30000;   // a scan reads ten records; the answer is kept this long, so a busy lobby does not read them each time
 const kept = new Map();
 async function get({ code }) {
   const hit = kept.get(code);
@@ -176,17 +177,25 @@ async function tvPoll({ key, got, st, ready, allow }, req) {
 
 // A new photo gets a new v, so phones may keep this one
 async function sendPhoto(code, res) {
-  const { propertyId } = await live(code), p = await read(`guestPhotos/${propertyId}`);
+  const { propertyId } = await live(code);
+  send(await read(`guestPhotos/${propertyId}`), 'public, max-age=604800', res);
+}
+// A changed picture gets another id, so phones and Vercel may keep this one: a scan then costs no read for the ads
+async function sendImage(id, res) {
+  if (!IMG_OK.test(id)) throw new HttpError(404, 'No picture.');
+  send(await read(`guestImages/${id}`), 'public, max-age=2592000, s-maxage=2592000, immutable', res);
+}
+function send(p, keep, res) {
   if (!p?.data || !/^image\/(webp|jpeg|png)$/.test(p.type)) throw new HttpError(404, 'No photo.');
   res.setHeader('Content-Type', p.type); res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Cache-Control', 'public, max-age=604800');
+  res.setHeader('Cache-Control', keep);
   res.statusCode = 200; res.end(Buffer.from(p.data, 'base64'));
 }
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   try {
-    if (req.method === 'GET') return await sendPhoto(new URL(req.url, 'http://x').searchParams.get('photo'), res);
+    if (req.method === 'GET') { const q = new URL(req.url, 'http://x').searchParams; return q.has('image') ? await sendImage(q.get('image'), res) : await sendPhoto(q.get('photo'), res); }
     if (req.method !== 'POST') throw new HttpError(405, 'POST only.');
     let b; try { b = (typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body) || {}; } catch { throw new HttpError(400, 'Bad request.'); }
     const run = b.action === 'get' ? get : b.action === 'tv' ? tv : b.action === 'tvConnect' ? tvConnect : b.action === 'tvFind' ? tvFind : b.action === 'tvAsk' ? tvAsk : b.action === 'tvAsked' ? tvAsked : b.action === 'tvPoll' ? tvPoll : null;

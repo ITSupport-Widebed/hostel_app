@@ -4,7 +4,7 @@
     <!-- A large, faint drawing of what the page is about -->
     <Transition name="gv-fade"><i class="gv-art" v-if="art" :key="art" v-html="svg(art)"></i></Transition>
     <!-- One page at a time. The key makes a change of page a transition: both are there for a moment, one on top of the other -->
-    <div class="gv-stage" :inert="!!playing || tvBox"><Transition :name="motion" appear><div class="gv-page" :key="pageKey" :class="{ fresh: motion === 'gv-next' }" ref="pane">
+    <div class="gv-stage" :inert="covered"><Transition :name="motion" appear><div class="gv-page" :key="pageKey" :class="{ fresh: motion === 'gv-next' }" ref="pane">
       <template v-if="!lang">
         <div class="gv-hero" :class="{ pic: photo }"><img v-if="photo" class="gv-photo" :src="page.photo" alt="" @load="$event.target.classList.add('in')" @error="photoBad = true">
           <div class="gv-hello"><h1>{{ page.property }}</h1><p>{{ w.pick }}</p></div>
@@ -58,6 +58,7 @@
             <Transition name="gv-fade"><div class="gv-none" v-if="list.length && !rows.length"><p role="status">{{ w.noMatch }}</p><button type="button" class="gv-plain" @click="clearSearch">{{ w.clear }}</button></div></Transition>
             <p v-if="!list.length">{{ w.empty }}</p>
           </template>
+          <ShopList v-else-if="view === 'shop'" :items="page.shop.items" :w="w" @open="openShop" />
           <div class="gv-box" v-else-if="view === 'bus'"><InfoText :text="info.bus" list icon="bus" /></div>
           <template v-else-if="view === 'stay'">
             <div class="gv-box" :class="{ dark: k === 'times' }" v-for="(k, i) in stayKeys" :key="k" :style="{ '--i': i }"><h2>{{ w[k] }}</h2>
@@ -72,10 +73,10 @@
     </div></Transition></div>
 
     <!-- What the connected TV is doing; stays while the guest looks around -->
-    <Transition name="gv-fade"><div class="gv-now" :class="{ low: !page.contacts.length }" v-if="lang && tv" :inert="!!playing || tvBox"><i v-html="svg('tv')"></i><p role="status"><b>{{ tv.title }}</b><small>{{ tvWord }}</small></p>
+    <Transition name="gv-fade"><div class="gv-now" :class="{ low: !bar }" v-if="lang && tv" :inert="covered"><i v-html="svg('tv')"></i><p role="status"><b>{{ tv.title }}</b><small>{{ tvWord }}</small></p>
       <button type="button" v-if="tv.status === 'playing' || tv.status === 'paused'" :aria-label="tv.status === 'paused' ? w.tvResume : w.tvPause" @click="toTv(tv.status === 'paused' ? 'resume' : 'pause', tv)"><i v-html="svg(tv.status === 'paused' ? 'play' : 'pause')"></i></button>
       <button type="button" :aria-label="w.tvStop" @click="toTv('stop', tv)"><i v-html="svg('x')"></i></button></div></Transition>
-    <Transition name="gv-rise" appear><div class="gv-bar" v-if="lang && page.contacts.length" :inert="!!playing || tvBox"><button type="button" class="gv-call" ref="contact" @click="openSheet"><i v-html="svg('phone')"></i> {{ w.contact }}</button></div></Transition>
+    <Transition name="gv-rise" appear><div class="gv-bar" v-if="lang && bar" :inert="covered"><button type="button" class="gv-call gv-cart" ref="cartBar" v-if="bar === 'cart'" @click="openShop(null)"><i v-html="svg('shop')"></i><span>{{ w.viewCart }} ({{ count }})</span><b>{{ money(sum) }}</b></button><button type="button" class="gv-call" ref="contact" v-else @click="openSheet"><i v-html="svg('phone')"></i> {{ w.contact }}</button></div></Transition>
 
     <Transition name="gv-pop"><div class="gv-over" v-if="sheet" @click.self="back" @keydown.esc="back" @keydown.tab="trap">
       <div class="gv-sheet" ref="sheet" role="dialog" aria-modal="true" :aria-label="w.contact">
@@ -85,6 +86,14 @@
           <p>{{ c.no }}<template v-if="c.hrs"><br>{{ c.hrs }}</template></p>
           <div><a :href="`tel:+${c.digits}`">{{ w.call }}</a><a v-if="c.wa" :href="`https://wa.me/${c.digits}`" target="_blank" rel="noopener">WhatsApp</a></div>
         </div>
+      </div>
+    </div></Transition>
+
+    <!-- One product of the shop, or the cart -->
+    <Transition name="gv-pop"><div class="gv-over" v-if="shopBox" @click.self="back" @keydown.esc="back" @keydown.tab="trap">
+      <div class="gv-sheet" ref="sheet" role="dialog" aria-modal="true" :aria-label="shopBox.item ? shopBox.item.name : w.cart">
+        <header><h2>{{ shopBox.item ? shopBox.item.name : w.cart }}</h2><button type="button" ref="shutShop" :aria-label="w.close" @click="back"><i v-html="svg('x')"></i></button></header>
+        <ShopSheet :w="w" :page="page" :item="shopBox.item" :lines="lines" :buyer="buyer" @add="addCart" @count="(l, n) => { cart = setCount(cart, l, n); }" @finish="cart = []; back()" />
       </div>
     </div></Transition>
 
@@ -122,32 +131,43 @@
 
 <script>
 import InfoText from './InfoText.vue';
+import ShopList from './ShopList.vue';
+import ShopSheet from './ShopSheet.vue';
 import { svg } from '@/lib/guest-icons.js';
 import { helloOf, infoLines, isAddress, mapOf } from '@/lib/info-lines.js';
 import { LANGS, CATS } from '@/lib/guest-page.js';
 import { WORDS } from '@/lib/guest-words.js';
+import { addTo, countOf, linesOf, money, setCount, totalOf } from '@/lib/shop.js';
 import { tvStatus } from '@/lib/tv-status.js';
 
 const YT = 'https://www.youtube-nocookie.com';   // YouTube's own player, without cookies until a video plays
 const PORTAL = (import.meta.env.VITE_TENANT_PORTAL_URL || '').trim().replace(/\/$/, '');   // the tenant portal; a guest who is signed in there already goes straight in
-const TILES = ['stay', 'bus', 'songs', 'movies'];
+const TILES = ['stay', 'bus', 'songs', 'movies', 'shop'];
 // Accents don't matter in a search: "cafe" finds "Café"
 const plain = s => s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 export default {
-  components: { InfoText },
+  components: { InfoText, ShopList, ShopSheet },
   props: {
     page: { type: Object, required: true },            // publicPage() in lib/guest-page.js
+    startView: { type: String, default: '' },          // 'shop' = opens there (an ad's button)
+    startCart: { type: Array, default: () => [] },     // what this phone had in its cart, kept by GuestPage.vue
     startLang: { type: String, default: '' },
     cast: { type: Function, default: null },           // talks to the connected TV (GuestPage.vue); null = the PMS's preview, which has no TV
     connect: { type: Function, default: null }, findTvs: { type: Function, default: null }, askTv: { type: Function, default: null },
     connected: Boolean,
     steps: Boolean                                     // the phone's Back button closes what is open (not in the PMS's preview: it shares the PMS's history)
   },
-  emits: ['lang'],
-  data() { return { lang: this.page.langs.includes(this.startLang) ? this.startLang : this.page.langs.length === 1 ? this.page.langs[0] : '', view: 'home', motion: 'gv-next', q: '', cat: 'all', sheet: false, photoBad: false, playing: null, ready: false, blocked: false, tv: null, tvBox: false, tvNext: null, tvCode: '', tvBad: '', tvBusy: false, tvs: [], tvAsking: '', tvAddress: `${location.host}/tv`, copied: false, keys: false, names: LANGS, portal: PORTAL && `${PORTAL}/t/login` }; },
+  emits: ['lang', 'cart'],
+  data() { return { lang: this.page.langs.includes(this.startLang) ? this.startLang : this.page.langs.length === 1 ? this.page.langs[0] : '', view: this.startView === 'shop' && this.page.shop ? 'shop' : 'home', shopBox: null, cart: this.startCart, buyer: { name: '', phone: '', email: '', note: '' }, motion: 'gv-next', q: '', cat: 'all', sheet: false, photoBad: false, playing: null, ready: false, blocked: false, tv: null, tvBox: false, tvNext: null, tvCode: '', tvBad: '', tvBusy: false, tvs: [], tvAsking: '', tvAddress: `${location.host}/tv`, copied: false, keys: false, names: LANGS, portal: PORTAL && `${PORTAL}/t/login` }; },
   computed: {
     w() { return WORDS[this.lang] || WORDS.en; },
+    covered() { return !!(this.playing || this.tvBox || this.shopBox); },
+    lines() { return linesOf(this.cart, this.page.shop?.items || []); },
+    count() { return countOf(this.lines); },
+    sum() { return totalOf(this.lines); },
+    // The button at the bottom: the cart while in the shop with something in it, else Contact us
+    bar() { return this.view === 'shop' && this.count ? 'cart' : this.page.contacts.length ? 'contact' : ''; },
     info() { return this.page.info[this.lang] || this.page.info.en || {}; },
     photo() { return !!this.page.photo && !this.photoBad; },
     usual() { return this.w.hello.replace('{p}', () => this.page.property); },
@@ -174,7 +194,7 @@ export default {
     // A button with nothing behind it is left out
     tiles() {
       const has = t => this.page.media.some(m => m.type === t);
-      const on = { songs: has('songs'), movies: has('movies'), stay: this.stayKeys.length > 0, bus: !!this.info.bus };
+      const on = { songs: has('songs'), movies: has('movies'), stay: this.stayKeys.length > 0, bus: !!this.info.bus, shop: !!this.page.shop };
       return TILES.filter(k => on[k]);
     },
     art() { return !this.lang ? 'globe' : this.view === 'home' ? '' : this.view; },
@@ -196,11 +216,11 @@ export default {
       });
     }
   },
-  watch: { 'page.photo'() { this.photoBad = false; }, 'page.langs'(l) { if (this.lang && !l.includes(this.lang)) this.lang = 'en'; }, q() { this.toTop(); } },
-  mounted() { window.addEventListener('message', this.fromVideo); if (this.steps) window.addEventListener('popstate', this.popped); if (this.connected) this.lookAtTv(this.tvTurn = 1); },
+  watch: { cart(c) { this.$emit('cart', c); }, 'page.shop'(s) { if (!s && this.view === 'shop') { this.view = 'home'; this.shopBox = null; } }, 'page.photo'() { this.photoBad = false; }, 'page.langs'(l) { if (this.lang && !l.includes(this.lang)) this.lang = 'en'; }, q() { this.toTop(); } },
+  mounted() { window.addEventListener('message', this.fromVideo); if (this.steps) { window.addEventListener('popstate', this.popped); if (this.view !== 'home') this.step(); } if (this.connected) this.lookAtTv(this.tvTurn = 1); },
   unmounted() { this.tvTurn = 0; this.tvAsking = ''; this.tvBox = false; clearTimeout(this.tvTimer); clearTimeout(this.findTimer); window.removeEventListener('message', this.fromVideo); window.removeEventListener('popstate', this.popped); clearTimeout(this.leaving); clearTimeout(this.readyTimer); },
   methods: {
-    svg,
+    svg, money, setCount,
     setLang(l) { this.motion = l ? 'gv-next' : 'gv-prev'; this.lang = l; this.view = 'home'; if (l) this.$emit('lang', l); },
     // ---- Back: a step in the browser's history for each page or popup that opens, so the phone's Back button closes it ----
     step() { if (this.steps) history.pushState({ gv: 1 }, ''); },
@@ -211,7 +231,7 @@ export default {
       history.back();
     },
     popped() { clearTimeout(this.leaving); this.leaving = 0; this.undo(); },
-    undo() { if (this.playing) this.stop(); else if (this.tvBox) this.closeTv(); else if (this.sheet) this.closeSheet(); else if (this.view !== 'home') this.show('home'); },
+    undo() { if (this.playing) this.stop(); else if (this.tvBox) this.closeTv(); else if (this.shopBox) this.closeShop(); else if (this.sheet) this.closeSheet(); else if (this.view !== 'home') this.show('home'); },
     go(v) { this.step(); return this.show(v); },
     async show(v) {
       const from = this.view;
@@ -240,6 +260,10 @@ export default {
       if (d.event === 'onReady') this.fitVideo();
       if (d.event === 'onError' && [100, 101, 150].includes(Number(d.info?.errorCode ?? d.info))) this.blocked = true;
     },
+    // ---- the shop ----
+    async openShop(item) { this.step(); this.opener = document.activeElement; this.shopBox = { item }; await this.$nextTick(); this.$refs.shutShop?.focus({ preventScroll: true }); },
+    async closeShop() { this.shopBox = null; await this.$nextTick(); (this.opener?.isConnected ? this.opener : this.$refs.cartBar || this.$refs.back)?.focus({ preventScroll: true }); },
+    addCart(line) { this.cart = addTo(this.cart, line); this.back(); },
     // ---- the TV ----
     // Not connected yet: the popup for the code takes the place of the video's (and its step in the history), then the video plays
     playOnTv() {
@@ -328,7 +352,7 @@ export default {
     async closeSheet() { this.sheet = false; await this.$nextTick(); this.$refs.contact?.focus({ preventScroll: true }); },
     // Tab stays inside the popup
     trap(e) {
-      const all = [...this.$refs.sheet.querySelectorAll('a, button')], first = all[0], last = all[all.length - 1];
+      const all = [...this.$refs.sheet.querySelectorAll('a, button:not(:disabled), input:not(:disabled)')], first = all[0], last = all[all.length - 1];
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     }
@@ -438,12 +462,14 @@ div.gv-key { min-height: 128px; justify-content: flex-end; }
 .gv-copy i { width: 20px; }
 .gv-call { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 58px; border: 0; border-radius: 20px; background: #fff; box-shadow: var(--lift); font-size: 17px !important; font-weight: 600 !important; }
 .gv-call i { width: 21px; }
+.gv .gv-cart { justify-content: flex-start; padding: 0 20px; background: var(--a); color: #fff; }
+.gv-cart b { margin-left: auto; font-weight: 600; }
 .gv-plain { min-height: 48px; border: 1px solid #DDD5D9; border-radius: 13px; background: #fff; font-weight: 600 !important; }
 .gv-bar { padding: 8px 20px calc(16px + env(safe-area-inset-bottom, 0px)); }
 .gv-over { position: absolute; inset: 0; z-index: 3; display: flex; align-items: flex-end; background: rgba(20, 16, 14, .5); }
 .gv-sheet { width: 100%; max-height: 92%; overflow: auto; padding: 16px 18px calc(16px + env(safe-area-inset-bottom, 0px)); border-radius: 22px 22px 0 0; background: #fff; }
-.gv-sheet header { display: flex; justify-content: space-between; align-items: center; }
-.gv-sheet h2 { font-size: 19px; }
+.gv-sheet header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.gv-sheet h2 { min-width: 0; font-size: 19px; line-height: 1.3; overflow-wrap: anywhere; }
 .gv-over.mid { align-items: center; padding: 16px; background: rgba(20, 16, 14, .72); }
 .gv-player { width: 100%; max-height: 100%; overflow: auto; border-radius: 22px; background: #fff; }
 .gv-player header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 12px 12px 18px; }

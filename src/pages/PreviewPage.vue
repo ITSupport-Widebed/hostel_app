@@ -1,11 +1,13 @@
 <template>
-  <main class="pv"><GuestView v-if="data" :key="data.key" :page="page" /><p v-else>Waiting for the PMS…</p></main>
+  <main class="pv"><template v-if="data"><GuestView :key="data.key + data.show + !!page.shop" :page="page" :start-lang="data.show ? 'en' : ''" :start-view="data.show === 'shop' ? 'shop' : ''" />
+    <AdScreen v-if="data.show === 'ads' && page.ads && seen !== adKey" :key="adKey" :ads="page.ads" @done="seen = adKey" @shop="seen = adKey" /></template><p v-else>Waiting for the PMS…</p></main>
 </template>
 
 <script>
 // The phone preview inside the PMS (Portfolio > Guest QR). The PMS sends the page being edited with postMessage; nothing is read or saved here.
 //   to the PMS:   { type: 'guest-preview-ready' }
-//   from the PMS: { type: 'guest-preview', key, page, unitId, unit, property, place }   page = the guestPages record; a new key starts again
+//   from the PMS: { type: 'guest-preview', key, page, show, unitId, unit, property, place }   show = '' | 'shop' | 'ads': what is being edited; page = the guestPages record; a new key starts again
+import AdScreen from '@/components/AdScreen.vue';
 import GuestView from '@/components/GuestView.vue';
 import { publicPage } from '@/lib/guest-page.js';
 
@@ -13,9 +15,9 @@ const EXTRA = (import.meta.env.VITE_PMS_ORIGINS || '').split(',').map(s => s.tri
 const fromPms = o => /^https:\/\/widebed-pms(-[a-z0-9-]+)?\.vercel\.app$/.test(o) || /^http:\/\/localhost:51\d\d$/.test(o) || EXTRA.includes(o);
 
 export default {
-  components: { GuestView },
-  data: () => ({ data: null }),
-  computed: { page() { return publicPage(this.data.page, this.data); } },
+  components: { AdScreen, GuestView },
+  data: () => ({ data: null, seen: '' }),
+  computed: { page() { return publicPage(this.data.page, this.data); }, adKey() { return this.data.key + JSON.stringify(this.page.ads); } },
   mounted() {
     window.addEventListener('message', this.take);
     // Says only "ready", so any parent may hear it
@@ -29,7 +31,7 @@ export default {
 </script>
 
 <style scoped>
-.pv { height: 100vh; height: 100dvh; background: #F3EDEB; }
+.pv { position: relative; overflow: hidden; height: 100vh; height: 100dvh; background: #F3EDEB; }
 .pv :deep(*) { scrollbar-width: none; }   /* a phone shows no scroll bar */
 .pv > p { margin: 0; padding: 24px; text-align: center; }
 </style>

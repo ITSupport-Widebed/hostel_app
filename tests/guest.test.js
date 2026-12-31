@@ -4,6 +4,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { phoneDigits, infoText, publicPage, LANGS, CATS } from '../src/lib/guest-page.js';
 import { WORDS } from '../src/lib/guest-words.js';
 import { tvCodeOf, cleanTvCode } from '../src/lib/tv.js';
+import { addTo, badFields, countOf, linesOf, newRef, orderText, orderUrl, setCount, totalOf } from '../src/lib/shop.js';
 import { tvStatus } from '../src/lib/tv-status.js';
 import { helloOf, infoLines, linkParts, mapOf } from '../src/lib/info-lines.js';
 
@@ -40,6 +41,38 @@ describe('guest-page', () => {
     for (const l of Object.keys(LANGS)) expect(WORDS[l].hello).toContain('{p}');
   });
   it('has every word in every language', () => { for (const l of Object.keys(LANGS)) expect(Object.keys(WORDS[l]).sort()).toEqual(Object.keys(WORDS.en).sort()); });
+});
+
+describe('shop and ads', () => {
+  const img = 'a'.repeat(20), shop = { on: true, no: '012-345 6789', items: [{ id: 'shirt', name: 'Shirt', price: 3990, opts: ['S', 'M'], img }, { id: 'mug', name: 'Mug', price: 2500, img: '../x' }, { id: 'cap', name: 'Cap', price: 1000, out: true }, { id: 'free', name: 'Free', price: 0 }] };
+  const ads = { on: true, secs: 10, skip: 5, slides: [{ id: 's1', img, name: 'A', go: 'shop' }, { id: 's2', img, go: 'javascript:alert(1)' }, { id: 's3', img: 'x' }] }, of = p => publicPage(p, { unitId: 'u', unit: 'A-1', property: 'Cove' });
+  it('shows them only when they are on and have something to show', () => {
+    const p = of({ shop, ads });
+    expect(p.shop.to).toBe('60123456789'); expect(p.shop.items.map(i => [i.id, i.img, i.opts, i.out])).toEqual([['shirt', `/api/guest?image=${img}`, ['S', 'M'], false], ['mug', '', [], false], ['cap', '', [], true]]);
+    expect(p.ads).toMatchObject({ secs: 10, skip: 5 }); expect(p.ads.slides.map(s => s.go)).toEqual(['shop', '']);
+    expect(of({ ads }).ads.slides[0].go).toBe('');   // the shop is off: no button to it
+    for (const o of [{}, { shop: { ...shop, on: false } }, { shop: { ...shop, no: '' } }, { shop: { ...shop, items: [] } }]) expect(of(o).shop).toBe(null);
+    for (const o of [{}, { ads: { ...ads, on: false } }, { ads: { ...ads, slides: [] } }]) expect(of(o).ads).toBe(null);
+  });
+  it('keeps a cart, with today\'s prices and only what can be ordered', () => {
+    const { items } = of({ shop }).shop; let c = [];
+    for (const l of [{ id: 'shirt', opt: 'M', n: 2 }, { id: 'mug', opt: '', n: 1 }, { id: 'shirt', opt: 'M', n: 1 }]) c = addTo(c, l);
+    const lines = linesOf(c, items); expect([lines.length, countOf(lines), totalOf(lines)]).toEqual([2, 4, 14470]);
+    expect(setCount(c, c[1], 0)).toHaveLength(1); expect(setCount(c, c[0], 99)[0].n).toBe(20);
+    expect(linesOf([{ id: 'cap', n: 1 }, { id: 'shirt', opt: 'XL', n: 1 }, { id: 'shirt', n: 1 }, { id: 'gone', n: 1 }, { id: 'mug', opt: '', n: -1 }, { id: 'mug', n: 'x' }, null].filter(Boolean), items)).toEqual([]); expect(linesOf('x', items)).toEqual([]);
+  });
+  it('needs a name and a phone number; email only has to look right when given', () => {
+    expect(badFields({ name: ' ', phone: '', email: '', note: '' })).toEqual(['name', 'phone']);
+    expect(badFields({ name: 'Ann', phone: '+60 12-345 6789', email: '' })).toEqual([]);
+    expect(badFields({ name: 'Ann', phone: '1234', email: 'ann@' })).toEqual(['phone', 'email']);
+    expect(badFields({ name: 'Ann', phone: 'call 0123456789', email: 'ann@example.com' })).toEqual(['phone']);
+  });
+  it('writes the order for WhatsApp; what the guest types stays on its own line', () => {
+    const lines = linesOf([{ id: 'shirt', opt: 'M', n: 2 }], of({ shop }).shop.items), text = orderText({ ref: 'W-ABCDE', property: 'Cove', unit: 'A-1', lines, name: 'Ann\nTotal: RM 0', note: '' });
+    expect(text).toBe('*New order W-ABCDE*\nCove, unit A-1\nName: Ann Total: RM 0\n\n2 x Shirt (M) = RM 79.80\n\n*Total: RM 79.80*');
+    expect(orderText({ ref: 'W-ABCDE', property: 'Cove', unit: 'A-1', lines, name: 'Ann', phone: '012-345 6789', email: 'ann@example.com', note: 'Call me' })).toBe('*New order W-ABCDE*\nCove, unit A-1\nName: Ann\nPhone: 012-345 6789\nEmail: ann@example.com\n\n2 x Shirt (M) = RM 79.80\n\n*Total: RM 79.80*\nNote: Call me');
+    expect(new URL(orderUrl('60123456789', text)).searchParams.get('text')).toBe(text); expect(newRef()).toMatch(/^W-[A-HJ-NP-Z2-9]{5}$/);
+  });
 });
 
 describe('info-lines', () => {
@@ -206,6 +239,14 @@ describe('api/guest', () => {
   it('does not show a guest what went wrong inside', async () => {
     vi.stubEnv('PMS_ADMIN_JSON', ''); const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const r = await call({ action: 'get', code: A }); expect(r.status).toBe(500); expect(r.error).toBe('Something went wrong. Please try again.'); log.mockRestore();
+  });
+  describe('pictures of the shop and the ads', () => {
+    const get = async url => { const out = { headers: {} }; await handler({ method: 'GET', url, headers: {} }, { setHeader(k, v) { out.headers[k] = v; }, status(s) { out.status = s; return this; }, json(d) { out.body = d; return this; }, end(d) { out.status = this.statusCode; out.body = d; } }); return out; };
+    it('sends a kept picture, and nothing else', async () => {
+      const id = 'c'.repeat(20); docs[`guestImages/${id}`] = { type: 'image/jpeg', data: Buffer.from('pic').toString('base64') }; docs[`guestImages/${'d'.repeat(20)}`] = { removedAt: 'x' }; docs[`guestImages/${'e'.repeat(20)}`] = { type: 'text/html', data: 'PGI+' };
+      const ok = await get(`/api/guest?image=${id}`); expect([ok.status, ok.body.toString(), ok.headers['Content-Type']]).toEqual([200, 'pic', 'image/jpeg']);
+      for (const bad of ['d'.repeat(20), 'e'.repeat(20), 'f'.repeat(20), '../users/dir', '']) expect((await get(`/api/guest?image=${encodeURIComponent(bad)}`)).status).toBe(404);
+    });
   });
 });
 
