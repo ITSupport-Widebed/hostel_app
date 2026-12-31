@@ -1,6 +1,6 @@
 <template>
-  <main class="pv"><template v-if="data"><GuestView :key="data.key + data.show + !!page.shop" :page="page" :start-lang="data.show ? 'en' : ''" :start-view="data.show === 'shop' ? 'shop' : ''" />
-    <AdScreen v-if="data.show === 'ads' && page.ads && seen !== adKey" :key="adKey" :ads="page.ads" @done="seen = adKey" @shop="seen = adKey" /></template><p v-else>Waiting for the PMS…</p></main>
+  <main class="pv"><template v-if="data"><GuestView :key="data.key + data.show + !!page.shop + toShop" :page="page" :start-lang="data.show ? 'en' : ''" :start-view="data.show === 'shop' || toShop ? 'shop' : ''" />
+    <AdScreen v-if="data.show === 'ads' && page.ads && seen !== adKey" :key="adKey" :ads="page.ads" @done="seen = adKey" @shop="seen = shopKey = adKey" /></template><p v-else>Waiting for the PMS…</p></main>
 </template>
 
 <script>
@@ -16,8 +16,10 @@ const fromPms = o => /^https:\/\/widebed-pms(-[a-z0-9-]+)?\.vercel\.app$/.test(o
 
 export default {
   components: { AdScreen, GuestView },
-  data: () => ({ data: null, seen: '' }),
-  computed: { page() { return publicPage(this.data.page, this.data); }, adKey() { return this.data.key + JSON.stringify(this.page.ads); } },
+  data: () => ({ data: null, seen: '', shopKey: '' }),
+  computed: {
+    toShop() { return this.data.show === 'ads' && this.shopKey === this.adKey; },   // an ad's button was pressed
+    page() { return publicPage(this.data.page, this.data); }, adKey() { return this.data.key + JSON.stringify(this.page.ads); } },
   mounted() {
     window.addEventListener('message', this.take);
     // Says only "ready", so any parent may hear it
