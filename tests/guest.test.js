@@ -14,10 +14,10 @@ describe('guest-page', () => {
     expect(infoText(p, 'u2', 'ms', 'rules')).toBe('P ms'); expect(infoText(p, 'u2', 'ms', 'bus')).toBe('B en');
     expect(infoText(p, 'u1', 'ms', 'rules')).toBe('U en');   // not the property's Malay, which says something else
   });
-  it('shows only this unit\'s Wi-Fi password, and never the note, other codes or other units\' texts', () => {
-    const raw = { priv: { wpw: 'house-pw', note: 'secret-0' }, unitPriv: { u1: { note: 'secret-1' }, u2: { wpw: 'secret-2' }, u3: { wpw: 'own-pw' } }, codes: { u2: 'secret-3' }, unitInfo: { u2: { en: { welcome: 'secret-4' } } } };
+  it('shows only this unit\'s Wi-Fi password and note, and never other codes or other units\' texts', () => {
+    const raw = { priv: { wpw: 'house-pw', note: 'Parking: ask us' }, unitPriv: { u1: { note: 'Parking: L2-5' }, u2: { wpw: 'secret-2' }, u3: { wpw: 'own-pw' } }, codes: { u2: 'secret-3' }, unitInfo: { u2: { en: { welcome: 'secret-4' } } } };
     const of = unitId => publicPage(raw, { unitId, unit: 'A', property: 'P' });
-    expect(of('u1').wpw).toBe('house-pw'); expect(of('u3').wpw).toBe('own-pw');
+    expect(of('u1').wpw).toBe('house-pw'); expect(of('u3').wpw).toBe('own-pw'); expect([of('u1').note, of('u3').note]).toEqual(['Parking: L2-5', 'Parking: ask us']);
     expect(JSON.stringify([of('u1'), of('u3')])).not.toContain('secret');
   });
   it('opens a page with nothing written yet, and drops bad videos and languages', () => {

@@ -1,7 +1,7 @@
 // lib/guest-page.js: reads the records the PMS writes (PMS Firestore; there: src/lib/guest-page.js and api/guest.js). This app never writes them.
 //   guestCodes/{code}        { propertyId, unitId, active }   a replaced code has active false
 //   guestPages/{propertyId}  langs [..]   info { <lang>: { welcome, place, wifi, times, bus, rules } }   unitInfo { <unitId>: { <lang>: {...} } }
-//     priv { wpw, note }   unitPriv { <unitId>: {...} }   wpw = the Wi-Fi password, shown to everyone who scans that unit's code (31 Dec 2026). note is never sent
+//     priv { wpw, note }   unitPriv { <unitId>: {...} }   the Wi-Fi password and a note (parking); everyone who scans that unit's code sees them (31 Dec 2026)
 //   guestShared/media        { media [{ id, type 'songs' | 'movies', cat, title }] }   one list for every property
 //   guestShared/contacts     { contacts { cs | bus | fo: { no, hrs, wa } } }   for every property. guestPages/{propertyId}.contacts (same shape) = a property's own,
 //                              which wins contact by contact, together with its hours and WhatsApp tick
@@ -28,7 +28,7 @@ export function infoText(page, unitId, lang, key) {
   const own = page.unitInfo?.[unitId] || {}, all = page.info || {};
   return own[lang]?.[key] || (!own.en?.[key] && all[lang]?.[key]) || own.en?.[key] || all.en?.[key] || '';
 }
-export const wifiPassword = (page, unitId) => page.unitPriv?.[unitId]?.wpw || page.priv?.wpw || '';
+export const ownOf = (page, unitId, key) => page.unitPriv?.[unitId]?.[key] || page.priv?.[key] || '';   // wpw or note: the unit's, else the property's
 
 // Everything a guest may see without signing in. Anything not listed here never leaves the server.
 // place = { photo, address, lat, lng, approx }: where the building is and the address of its photo ('' = no photo; the page then starts with the key card).
@@ -38,7 +38,7 @@ export function publicPage(raw, { unitId, unit, property, place = {} }) {
   const contact = key => { const own = p.contacts?.[key]; return (phoneDigits(own?.no) ? own : p.sharedContacts?.[key]) || {}; };
   const media = p.media.filter(m => /^[\w-]{11}$/.test(m?.id || '') && MEDIA.includes(m.type)).map(m => ({ id: m.id, type: m.type, cat: CATS[m.type].includes(m.cat) ? m.cat : 'other', title: m.title || '' }));
   return {
-    property, unit, langs, media, photo: place.photo || '', place: { address: place.address || '', lat: place.lat, lng: place.lng, approx: place.approx === true }, wpw: wifiPassword(p, unitId),
+    property, unit, langs, media, photo: place.photo || '', place: { address: place.address || '', lat: place.lat, lng: place.lng, approx: place.approx === true }, wpw: ownOf(p, unitId, 'wpw'), note: ownOf(p, unitId, 'note'),
     info: Object.fromEntries(langs.map(l => [l, Object.fromEntries(INFO.map(key => [key, infoText(p, unitId, l, key)]))])),
     contacts: CONTACTS.map(key => { const c = contact(key); return { key, no: c.no || '', hrs: c.hrs || '', digits: phoneDigits(c.no), wa: c.wa === true }; }).filter(c => c.digits)
   };

@@ -62,7 +62,7 @@
             <div class="gv-box" :class="{ dark: k === 'times' }" v-for="(k, i) in stayKeys" :key="k" :style="{ '--i': i }"><h2>{{ w[k] }}</h2>
               <div class="gv-spot" v-if="k === 'place' && spotMap.length"><a :href="map.url" target="_blank" rel="noopener" :aria-label="w.openMap"><img v-for="t in spotMap" :key="t.src" :src="t.src" :style="{ left: `calc(50% + ${t.x}px)`, top: `calc(50% + ${t.y}px)` }" alt="" width="256" height="256"><i v-html="svg('pin')"></i></a>
                 <a class="gv-osm" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></div>
-              <InfoText :text="k === 'place' ? placeText : info[k]" :list="k === 'rules'" :icon="k === 'rules' ? 'check' : k === 'times' ? 'clock' : k" :map="map?.url" :map-word="w.openMap" />
+              <InfoText :text="k === 'place' ? placeText : k === 'note' ? page.note : info[k]" :list="k === 'rules'" :icon="k === 'rules' ? 'check' : k === 'times' ? 'clock' : k" :map="map?.url" :map-word="w.openMap" />
               <div class="gv-wifi" v-if="k === 'wifi' && page.wpw"><small>{{ w.wpw }}</small><b class="gv-secret">{{ page.wpw }}</b>
                 <button type="button" class="gv-copy" @click="copy(page.wpw)"><i :key="copied" v-html="svg(copied ? 'check' : 'copy')"></i><span aria-live="polite">{{ copied ? w.copied : w.copy }}</span></button></div></div>
           </template>
@@ -129,7 +129,7 @@ export default {
     },
     // What is inside Stay info, in a few words
     staySub() { return [(this.info.wifi || this.page.wpw) && this.w.wifi, this.map && this.w.address, this.info.rules && this.w.rules].filter(Boolean).join(', '); },
-    stayKeys() { return ['times', 'wifi', 'place', 'rules'].filter(k => (k === 'place' ? this.placeText || this.spotMap : this.info[k] || (k === 'wifi' && this.page.wpw))); },
+    stayKeys() { return ['times', 'wifi', 'note', 'place', 'rules'].filter(k => (k === 'place' ? this.placeText || this.spotMap : k === 'note' ? this.page.note : this.info[k] || (k === 'wifi' && this.page.wpw))); },
     // The address staff wrote, else the property's own from the PMS
     written() { return infoLines(this.info.place).find(r => r.label && isAddress(r.label))?.value || ''; },
     placeText() { const a = this.page.place.address; return [!this.written && a && `${this.w.address}: ${a}`, this.info.place].filter(Boolean).join('\n'); },
