@@ -4,22 +4,22 @@
 // First match wins, so the narrower word comes first ("Security deposit" is about money).
 const FIND = [
   ['pin', /address|location|alamat|lokasi|地址|位置|முகவரி|住所/i],
-  ['wallet', /deposit|payment|\bfees?\b|charges?|bayaran|押金|费用|支付|料金/i],
-  ['wifi', /wi-?fi|network|internet|rangkaian|网络/i],
-  ['pool', /\bpool|swim|kolam|泳池|游泳|プール/i],
-  ['gym', /\bgym|fitness|\bgim|健身|ジム/i],
-  ['food', /food|restaurant|caf[eé]|breakfast|dining|makan|餐|食/i],
-  ['basket', /grocer|super\s?market|\w*mart\b|\bshops?\b|\bmall\b|kedai|超市|商店|スーパー/i],
-  ['dryer', /hair\s?-?dryer|pengering rambut|吹风机|ドライヤー/i],
-  ['iron', /\biron(ing)?\b|seterika|熨斗|アイロン/i],
-  ['clean', /housekeep|clean|laundry|towels?|rubbish|sampah|清洁|洗衣|清掃/i],
-  ['train', /\b(lrt|mrt|ktm|ets|erl|train|rail|monorail|station|stesen)\b|地铁|火车|駅/i],
-  ['bus', /\bbus(es)?\b|shuttle|transport|\bbas\b|pengangkutan|巴士|交通|バス/i],
-  ['car', /\bcars?\b|\bpark(ing)?\b|\bgrab\b|taxi|kereta|停车|出租|駐車/i],
-  ['clock', /check-?\s?(in|out)|\btimes?\b|\bhours?\b|daftar|入住|退房|时间|チェック/i],
-  ['shield', /security|guard|keselamatan|保安|警備/i],
-  ['office', /office|reception|lobby|pejabat|管理处|前台|フロント/i],
-  ['ban', /^no\b|not allowed|do not|don't|dilarang|jangan|禁止|请勿/i]
+  ['wallet', /deposit|payment|\bfees?\b|charges?|bayaran|押金|费用|支付|料金|\byuran\b|\bcaj\b|保証金|デポジット|வைப்புத்தொகை|கட்டணம்/i],
+  ['wifi', /wi-?fi|network|internet|rangkaian|网络|வைஃபை/i],
+  ['pool', /\bpool|swim|kolam|泳池|游泳|プール|நீச்சல்/i],
+  ['gym', /\bgym|fitness|\bgim|健身|ジム|உடற்பயிற்சி/i],
+  ['food', /food|restaurant|caf[eé]|breakfast|dining|makan|餐|食|selera|restoran|フード|レストラン|உணவ/i],
+  ['basket', /grocer|super\s?market|\w*mart\b|\bshops?\b|\bmall\b|kedai|超市|商店|スーパー|runcit|pasar ?raya|コンビニ|மளிகை|கடைகள்/i],
+  ['dryer', /hair\s?-?dryer|pengering rambut|吹风机|ドライヤー|முடி உலர்த்தி/i],
+  ['iron', /\biron(ing)?\b|seterika|熨斗|アイロン|இஸ்திரி/i],
+  ['clean', /housekeep|clean|laundry|towels?|rubbish|sampah|清洁|洗衣|清掃|pengemasan|pembersihan|\bdobi\b|\btuala\b|洗濯|ごみ|ゴミ|சுத்தம்|சலவை|குப்பை/i],
+  ['train', /\b(lrt|mrt|ktm|ets|erl|train|rail|monorail|station|stesen)\b|地铁|火车|駅|kereta api|\btren\b|電車|地下鉄|ரயில்/i],
+  ['bus', /\bbus(es)?\b|shuttle|transport|\bbas\b|pengangkutan|巴士|交通|バス|பேருந்து|போக்குவரத்து/i],
+  ['car', /\bcars?\b|\bpark(ing)?\b|\bgrab\b|taxi|kereta|停车|出租|駐車|\bteksi\b|\bparkir\b|タクシー|டாக்சி|வாகன நிறுத்த/i],
+  ['clock', /check-?\s?(in|out)|\btimes?\b|\bhours?\b|daftar|入住|退房|时间|チェック|\bwaktu\b|時間|செக்-?\s?(இன்|அவுட்)|நேரம்/i],
+  ['shield', /security|guard|keselamatan|保安|警備|பாதுகாப்பு/i],
+  ['office', /office|reception|lobby|pejabat|管理处|前台|フロント|事務所|受付|அலுவலகம்/i],
+  ['ban', /^no\b|not allowed|do not|don't|dilarang|jangan|禁止|请勿|禁煙|கூடாது/i]
 ];
 export const iconOf = (s, other) => FIND.find(([, re]) => re.test(s))?.[0] || other;
 export const isAddress = s => FIND[0][1].test(s);

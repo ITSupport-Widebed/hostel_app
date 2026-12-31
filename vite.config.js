@@ -22,10 +22,10 @@ const localApi = () => ({
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
-  for (const k of ['PMS_ADMIN_JSON', 'VITE_TENANT_PORTAL_URL']) if (env[k]) process.env[k] ||= env[k];
+  if (env.PMS_ADMIN_JSON) process.env.PMS_ADMIN_JSON ||= env.PMS_ADMIN_JSON;
   return {
     plugins: [vue(), localApi()],
     resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
-    server: { port: 5180, strictPort: true, host: true }   // the tenant portal allows localhost:51xx; the PMS looks for this app here in dev
+    server: { port: 5180, strictPort: true, host: true }   // the PMS looks for this app here in dev
   };
 });

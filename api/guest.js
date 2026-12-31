@@ -1,11 +1,9 @@
 // POST /api/guest   What a guest gets after scanning a unit's QR code. Reads the PMS's Firestore with a service account and never writes to it.
 //   { action: 'get', code }              -> { page }   only what publicPage() lists
 //   GET /api/guest?photo=<code>&v=..   -> the building photo (guestPhotos/{propertyId}, a copy the PMS makes)
-//   { action: 'private', code, token }   -> { info }   Wi-Fi password and unit note. token = a tenant portal session (the login itself is on the
-//                                           portal, api/tenant.js). Only when that booking is for this unit and today is inside the stay.
-// Codes and content are made in the PMS (Portfolio > Guest QR). Variables: PMS_ADMIN_JSON, VITE_TENANT_PORTAL_URL.
+// Codes and content are made in the PMS (Portfolio > Guest QR). Variable: PMS_ADMIN_JSON.
 import { createSign } from 'node:crypto';
-import { CODE_OK, publicPage, privateInfo, placeOf } from '../src/lib/guest-page.js';
+import { CODE_OK, publicPage, placeOf } from '../src/lib/guest-page.js';
 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const b64 = v => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
@@ -39,13 +37,8 @@ async function firestore(path, body) {
   return r.json();
 }
 async function read(path) { const d = await firestore(`/${path}`); return d && plain(d); }
-async function bookings(bookingNo) {
-  const rows = await firestore(':runQuery', { structuredQuery: { from: [{ collectionId: 'offlineBookings' }], limit: 20,
-    where: { fieldFilter: { field: { fieldPath: 'bookingNo' }, op: 'EQUAL', value: { stringValue: bookingNo } } } } });
-  return (rows || []).filter(x => x.document).map(x => plain(x.document));
-}
 
-// ---- the two answers ----
+// ---- the answers ----
 const gone = () => new HttpError(404, 'This QR code is no longer in use. Please ask the front office for help.');
 async function live(code) {
   if (typeof code !== 'string' || !CODE_OK.test(code)) throw gone();
@@ -83,29 +76,13 @@ async function sendPhoto(code, res) {
   res.statusCode = 200; res.end(Buffer.from(p.data, 'base64'));
 }
 
-async function showPrivate({ code, token }) {
-  const portal = (process.env.VITE_TENANT_PORTAL_URL || '').replace(/\/$/, '');
-  if (!portal) throw new HttpError(500, 'Sign-in is not set up yet. Please contact the front office.');
-  if (typeof token !== 'string' || !/^[\w-]+\.[\w-]+$/.test(token)) throw new HttpError(401, 'Please sign in again.');
-  const o = await opened(code);
-  // The portal checks its own session: password version, cancelled bookings and the sign-in window
-  const r = await fetch(`${portal}/api/tenant`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Tenant ${token}` }, body: JSON.stringify({ action: 'stay' }) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new HttpError(r.status === 401 || r.status === 403 ? r.status : 502, r.status < 500 && j.error ? j.error : 'Sign-in did not answer. Please try again.');
-  const stay = j.stay || {};
-  const mine = stay.bookingNo ? await bookings(String(stay.bookingNo)) : [];
-  if (!mine.some(x => x.unitId === o.unitId && String(x.status || '').toLowerCase() !== 'cancelled')) throw new HttpError(403, 'Your booking is for another unit. Scan the code in your own unit.');
-  if (!(stay.today >= stay.arrival && stay.today <= stay.departure)) throw new HttpError(403, 'This opens on your check-in day and closes after check-out.');
-  return { info: privateInfo(o.page, o.unitId) };
-}
-
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   try {
     if (req.method === 'GET') return await sendPhoto(new URL(req.url, 'http://x').searchParams.get('photo'), res);
     if (req.method !== 'POST') throw new HttpError(405, 'POST only.');
     let b; try { b = (typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body) || {}; } catch { throw new HttpError(400, 'Bad request.'); }
-    const run = b.action === 'get' ? get : b.action === 'private' ? showPrivate : null;
+    const run = b.action === 'get' ? get : null;
     if (!run) throw new HttpError(400, 'Unknown action.');
     res.status(200).json(await run(b));
   } catch (e) {

@@ -1,5 +1,5 @@
 <template>
-  <main class="pv"><GuestView v-if="data" :key="data.key" :page="page" :sign-in="signIn" /><p v-else>Waiting for the PMS…</p></main>
+  <main class="pv"><GuestView v-if="data" :key="data.key" :page="page" /><p v-else>Waiting for the PMS…</p></main>
 </template>
 
 <script>
@@ -7,7 +7,7 @@
 //   to the PMS:   { type: 'guest-preview-ready' }
 //   from the PMS: { type: 'guest-preview', key, page, unitId, unit, property, place }   page = the guestPages record; a new key starts again
 import GuestView from '@/components/GuestView.vue';
-import { publicPage, privateInfo } from '@/lib/guest-page.js';
+import { publicPage } from '@/lib/guest-page.js';
 
 const EXTRA = (import.meta.env.VITE_PMS_ORIGINS || '').split(',').map(s => s.trim().replace(/\/$/, '')).filter(Boolean);
 const fromPms = o => /^https:\/\/widebed-pms(-[a-z0-9-]+)?\.vercel\.app$/.test(o) || /^http:\/\/localhost:51\d\d$/.test(o) || EXTRA.includes(o);
@@ -23,9 +23,7 @@ export default {
   },
   unmounted() { window.removeEventListener('message', this.take); },
   methods: {
-    take(e) { if (e.source === window.parent && fromPms(e.origin) && e.data?.type === 'guest-preview' && e.data.page) this.data = e.data; },
-    // Staff see the private part without a login: it is what they are typing
-    async signIn() { return privateInfo(this.data.page, this.data.unitId); }
+    take(e) { if (e.source === window.parent && fromPms(e.origin) && e.data?.type === 'guest-preview' && e.data.page) this.data = e.data; }
   }
 };
 </script>

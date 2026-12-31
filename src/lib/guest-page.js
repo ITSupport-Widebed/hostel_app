@@ -1,7 +1,7 @@
 // lib/guest-page.js: reads the records the PMS writes (PMS Firestore; there: src/lib/guest-page.js and api/guest.js). This app never writes them.
 //   guestCodes/{code}        { propertyId, unitId, active }   a replaced code has active false
 //   guestPages/{propertyId}  langs [..]   info { <lang>: { welcome, place, wifi, times, bus, rules } }   unitInfo { <unitId>: { <lang>: {...} } }
-//     priv { wpw, note }   unitPriv { <unitId>: {...} }
+//     priv { wpw, note }   unitPriv { <unitId>: {...} }   wpw = the Wi-Fi password, shown to everyone who scans that unit's code (31 Dec 2026). note is never sent
 //   guestShared/media        { media [{ id, type 'songs' | 'movies', cat, title }] }   one list for every property
 //   guestShared/contacts     { contacts { cs | bus | fo: { no, hrs, wa } } }   for every property. guestPages/{propertyId}.contacts (same shape) = a property's own,
 //                              which wins contact by contact, together with its hours and WhatsApp tick
@@ -10,7 +10,7 @@
 // 'place' = the building and what is in it; 'bus' = Transport (it was only the shuttle bus at first).
 // KEEP IN STEP with the PMS: these keys, LANGS, CATS and the shape of a code.
 export const LANGS = { en: 'English', ms: 'Bahasa Melayu', zh: '中文', ta: 'தமிழ்', ja: '日本語' };
-const INFO = ['welcome', 'place', 'wifi', 'times', 'bus', 'rules'], PRIVATE = ['wpw', 'note'], CONTACTS = ['cs', 'bus', 'fo'], MEDIA = ['songs', 'movies'];
+const INFO = ['welcome', 'place', 'wifi', 'times', 'bus', 'rules'], CONTACTS = ['cs', 'bus', 'fo'], MEDIA = ['songs', 'movies'];
 // In the order guests see them. Their names are in guest-words.js
 export const CATS = { songs: ['emotional', 'party', 'workout', 'chill', 'other'], movies: ['action', 'scifi', 'comedy', 'romance', 'drama', 'horror', 'family', 'other'] };
 export const CODE_OK = /^[a-hjkmnp-z2-9]{10}$/;
@@ -28,10 +28,9 @@ export function infoText(page, unitId, lang, key) {
   const own = page.unitInfo?.[unitId] || {}, all = page.info || {};
   return own[lang]?.[key] || (!own.en?.[key] && all[lang]?.[key]) || own.en?.[key] || all.en?.[key] || '';
 }
-export const privateInfo = (page, unitId) => Object.fromEntries(PRIVATE
-  .map(key => [key, page.unitPriv?.[unitId]?.[key] || page.priv?.[key] || '']).filter(([, v]) => v));
+export const wifiPassword = (page, unitId) => page.unitPriv?.[unitId]?.wpw || page.priv?.wpw || '';
 
-// Everything a guest may see without signing in. Anything not listed here never leaves the server; hasPrivate only says there is more.
+// Everything a guest may see without signing in. Anything not listed here never leaves the server.
 // place = { photo, address, lat, lng, approx }: where the building is and the address of its photo ('' = no photo; the page then starts with the key card).
 export function publicPage(raw, { unitId, unit, property, place = {} }) {
   const langs = Object.keys(LANGS).filter(l => l === 'en' || raw.langs?.includes(l));
@@ -39,7 +38,7 @@ export function publicPage(raw, { unitId, unit, property, place = {} }) {
   const contact = key => { const own = p.contacts?.[key]; return (phoneDigits(own?.no) ? own : p.sharedContacts?.[key]) || {}; };
   const media = p.media.filter(m => /^[\w-]{11}$/.test(m?.id || '') && MEDIA.includes(m.type)).map(m => ({ id: m.id, type: m.type, cat: CATS[m.type].includes(m.cat) ? m.cat : 'other', title: m.title || '' }));
   return {
-    property, unit, langs, media, photo: place.photo || '', place: { address: place.address || '', lat: place.lat, lng: place.lng, approx: place.approx === true }, hasPrivate: Object.keys(privateInfo(p, unitId)).length > 0,
+    property, unit, langs, media, photo: place.photo || '', place: { address: place.address || '', lat: place.lat, lng: place.lng, approx: place.approx === true }, wpw: wifiPassword(p, unitId),
     info: Object.fromEntries(langs.map(l => [l, Object.fromEntries(INFO.map(key => [key, infoText(p, unitId, l, key)]))])),
     contacts: CONTACTS.map(key => { const c = contact(key); return { key, no: c.no || '', hrs: c.hrs || '', digits: phoneDigits(c.no), wa: c.wa === true }; }).filter(c => c.digits)
   };

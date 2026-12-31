@@ -4,7 +4,7 @@
     <!-- A large, faint drawing of what the page is about -->
     <Transition name="gv-fade"><i class="gv-art" v-if="art" :key="art" v-html="svg(art)"></i></Transition>
     <!-- One page at a time. The key makes a change of page a transition: both are there for a moment, one on top of the other -->
-    <div class="gv-stage" :inert="!!playing"><Transition :name="motion" appear><div class="gv-page" :key="pageKey" :class="{ fresh: motion === 'gv-next', mid: view === 'my' }" ref="pane">
+    <div class="gv-stage" :inert="!!playing"><Transition :name="motion" appear><div class="gv-page" :key="pageKey" :class="{ fresh: motion === 'gv-next' }" ref="pane">
       <template v-if="!lang">
         <div class="gv-hero" :class="{ pic: photo }"><img v-if="photo" class="gv-photo" :src="page.photo" alt="" @load="$event.target.classList.add('in')" @error="photoBad = true">
           <div class="gv-hello"><h1>{{ page.property }}</h1><p>{{ w.pick }}</p></div>
@@ -23,10 +23,11 @@
             <a class="gv-round" v-if="map" :href="map.url" target="_blank" rel="noopener"><i v-html="svg('pin')"></i>{{ w.map }}</a>
           </div>
         </div>
-        <component :is="page.hasPrivate ? 'button' : 'div'" class="gv-key" v-bind="page.hasPrivate ? { type: 'button', 'data-go': 'my' } : {}" @click="page.hasPrivate && go('my')">
-          <span class="gv-key-top" v-if="page.hasPrivate">{{ w.my }}<i v-html="svg('key')"></i></span>
+        <!-- My stay is the tenant portal: the guest signs in there, and stays signed in there -->
+        <component :is="portal ? 'a' : 'div'" class="gv-key" v-bind="portal ? { href: portal, target: steps ? null : '_blank', rel: 'noopener' } : {}">
+          <span class="gv-key-top" v-if="portal">{{ w.my }}<i v-html="svg('key')"></i></span>
           <span>{{ w.unit }}<b>{{ page.unit }}</b></span>
-          <span class="gv-key-go" v-if="page.hasPrivate">{{ secret ? w.myIn : w.mySub }}</span>
+          <span class="gv-key-go" v-if="portal">{{ w.mySub }}</span>
         </component>
         <p class="gv-text gv-more" v-if="hello.text">{{ hello.text }}</p>
         <div class="gv-grid">
@@ -61,25 +62,10 @@
             <div class="gv-box" :class="{ dark: k === 'times' }" v-for="(k, i) in stayKeys" :key="k" :style="{ '--i': i }"><h2>{{ w[k] }}</h2>
               <div class="gv-spot" v-if="k === 'place' && spotMap.length"><a :href="map.url" target="_blank" rel="noopener" :aria-label="w.openMap"><img v-for="t in spotMap" :key="t.src" :src="t.src" :style="{ left: `calc(50% + ${t.x}px)`, top: `calc(50% + ${t.y}px)` }" alt="" width="256" height="256"><i v-html="svg('pin')"></i></a>
                 <a class="gv-osm" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></div>
-              <InfoText :text="k === 'place' ? placeText : info[k]" :list="k === 'rules'" :icon="k === 'rules' ? 'check' : k === 'times' ? 'clock' : k" :map="map?.url" :map-word="w.openMap" /></div>
+              <InfoText :text="k === 'place' ? placeText : info[k]" :list="k === 'rules'" :icon="k === 'rules' ? 'check' : k === 'times' ? 'clock' : k" :map="map?.url" :map-word="w.openMap" />
+              <div class="gv-wifi" v-if="k === 'wifi' && page.wpw"><small>{{ w.wpw }}</small><b class="gv-secret">{{ page.wpw }}</b>
+                <button type="button" class="gv-copy" @click="copy(page.wpw)"><i :key="copied" v-html="svg(copied ? 'check' : 'copy')"></i><span aria-live="polite">{{ copied ? w.copied : w.copy }}</span></button></div></div>
           </template>
-          <template v-else-if="secret">
-            <div class="gv-box dark gv-stay"><div class="gv-mine"><div><small>{{ w.unit }}</small><b class="gv-unit">{{ page.unit }}</b></div><img class="gv-logo" src="/logo-mark.png" alt="Widebed" width="56" height="56"></div>
-              <div v-if="secret.wpw && network"><small>{{ w.network }}</small><b>{{ network }}</b></div>
-              <template v-if="secret.wpw"><div><small>{{ w.wpw }}</small><b class="gv-secret">{{ secret.wpw }}</b></div>
-                <button type="button" class="gv-copy" @click="copy(secret.wpw)"><i :key="copied" v-html="svg(copied ? 'check' : 'copy')"></i><span aria-live="polite">{{ copied ? w.copied : w.copy }}</span></button></template></div>
-            <div class="gv-box" v-if="secret.note" style="--i: 1"><small>{{ w.note }}</small><InfoText class="gv-note" :text="secret.note" /></div>
-            <button type="button" class="gv-plain" @click="leave">{{ w.signOut }}</button>
-          </template>
-          <form v-else class="gv-form" novalidate @submit.prevent="submit">
-            <div class="gv-brand"><img class="gv-logo" src="/logo-mark.png" alt="Widebed" width="88" height="88"><b>{{ usual }}</b><span>{{ w.unit }} {{ page.unit }}</span></div>
-            <label>{{ w.booking }}<input v-model.trim="no" autocomplete="username" autocapitalize="characters" spellcheck="false" placeholder="DM-015"></label>
-            <small>{{ w.hint }}</small>
-            <div class="gv-pass"><label for="gv-pw">{{ w.password }}</label><input id="gv-pw" v-model="password" :type="seen ? 'text' : 'password'" autocomplete="current-password" autocapitalize="off" spellcheck="false"><button type="button" aria-controls="gv-pw" :aria-pressed="seen" @click="seen = !seen">{{ seen ? w.hide : w.show }}</button></div>
-            <Transition name="gv-fade"><p class="gv-err" v-if="error" role="alert">{{ error }}</p></Transition>
-            <button class="gv-main" :disabled="busy">{{ busy ? w.signingIn : w.signIn }}</button>
-            <small>{{ w.noLogin }}</small>
-          </form>
         </div>
       </template>
     </div></Transition></div>
@@ -112,11 +98,11 @@
 import InfoText from './InfoText.vue';
 import { svg } from '@/lib/guest-icons.js';
 import { helloOf, infoLines, isAddress, mapOf } from '@/lib/info-lines.js';
-import { wifiName } from '@/lib/wifi-name.js';
 import { LANGS, CATS } from '@/lib/guest-page.js';
 import { WORDS } from '@/lib/guest-words.js';
 
 const YT = 'https://www.youtube-nocookie.com';   // YouTube's own player, without cookies until a video plays
+const PORTAL = (import.meta.env.VITE_TENANT_PORTAL_URL || '').trim().replace(/\/$/, '');   // the tenant portal; a guest who is signed in there already goes straight in
 const TILES = ['stay', 'bus', 'songs', 'movies'];
 // Accents don't matter in a search: "cafe" finds "Café"
 const plain = s => s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -125,13 +111,11 @@ export default {
   components: { InfoText },
   props: {
     page: { type: Object, required: true },            // publicPage() in lib/guest-page.js
-    signIn: { type: Function, required: true },        // async (bookingNo, password) -> { wpw, note }; throws with a message to show
     startLang: { type: String, default: '' },
-    startSecret: { type: Object, default: null },      // already signed in on this phone
     steps: Boolean                                     // the phone's Back button closes what is open (not in the PMS's preview: it shares the PMS's history)
   },
-  emits: ['lang', 'signout'],
-  data() { return { lang: this.page.langs.includes(this.startLang) ? this.startLang : this.page.langs.length === 1 ? this.page.langs[0] : '', view: 'home', motion: 'gv-next', q: '', cat: 'all', sheet: false, no: '', password: '', busy: false, error: '', secret: this.startSecret, photoBad: false, playing: null, ready: false, blocked: false, seen: false, copied: false, keys: false, names: LANGS }; },
+  emits: ['lang'],
+  data() { return { lang: this.page.langs.includes(this.startLang) ? this.startLang : this.page.langs.length === 1 ? this.page.langs[0] : '', view: 'home', motion: 'gv-next', q: '', cat: 'all', sheet: false, photoBad: false, playing: null, ready: false, blocked: false, copied: false, keys: false, names: LANGS, portal: PORTAL && `${PORTAL}/t/login` }; },
   computed: {
     w() { return WORDS[this.lang] || WORDS.en; },
     info() { return this.page.info[this.lang] || this.page.info.en || {}; },
@@ -144,8 +128,8 @@ export default {
       return this.lang !== 'en' && this.info.welcome === this.page.info.en?.welcome ? { ...h, title: usual } : h;
     },
     // What is inside Stay info, in a few words
-    staySub() { return [this.info.wifi && this.w.wifi, this.map && this.w.address, this.info.rules && this.w.rules].filter(Boolean).join(', '); },
-    stayKeys() { return ['times', 'wifi', 'place', 'rules'].filter(k => (k === 'place' ? this.placeText || this.spotMap : this.info[k])); },
+    staySub() { return [(this.info.wifi || this.page.wpw) && this.w.wifi, this.map && this.w.address, this.info.rules && this.w.rules].filter(Boolean).join(', '); },
+    stayKeys() { return ['times', 'wifi', 'place', 'rules'].filter(k => (k === 'place' ? this.placeText || this.spotMap : this.info[k] || (k === 'wifi' && this.page.wpw))); },
     // The address staff wrote, else the property's own from the PMS
     written() { return infoLines(this.info.place).find(r => r.label && isAddress(r.label))?.value || ''; },
     placeText() { const a = this.page.place.address; return [!this.written && a && `${this.w.address}: ${a}`, this.info.place].filter(Boolean).join('\n'); },
@@ -163,9 +147,8 @@ export default {
       const on = { songs: has('songs'), movies: has('movies'), stay: this.stayKeys.length > 0, bus: !!this.info.bus };
       return TILES.filter(k => on[k]);
     },
-    art() { return !this.lang ? 'globe' : this.view === 'home' || this.view === 'my' ? '' : this.view; },
-    network() { return wifiName(this.info.wifi) || wifiName(this.page.info.en?.wifi); },
-    pageKey() { return !this.lang ? 'pick' : this.view === 'my' && this.secret ? 'my-in' : this.view; },
+    art() { return !this.lang ? 'globe' : this.view === 'home' ? '' : this.view; },
+    pageKey() { return this.lang ? this.view : 'pick'; },
     // ---- songs and movies ----
     videoUrl() { return `${YT}/embed/${this.playing.id}?autoplay=1&playsinline=1&rel=0&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`; },
     isMedia() { return this.view === 'songs' || this.view === 'movies'; },
@@ -202,7 +185,7 @@ export default {
     async show(v) {
       const from = this.view;
       this.motion = v === 'home' ? 'gv-prev' : 'gv-next';
-      this.view = v; this.error = ''; this.password = ''; this.seen = false; this.q = ''; this.cat = 'all';
+      this.view = v; this.q = ''; this.cat = 'all';
       await this.$nextTick();
       (v === 'home' ? this.$el.querySelector(`[data-go="${from}"]`) : this.$refs.back)?.focus({ preventScroll: true });
     },
@@ -222,13 +205,6 @@ export default {
       if (d.event === 'onReady') this.fitVideo();
       if (d.event === 'onError' && [100, 101, 150].includes(Number(d.info?.errorCode ?? d.info))) this.blocked = true;
     },
-    async submit() {
-      if (this.busy) return;
-      this.busy = true; this.error = '';
-      try { this.secret = await this.signIn(this.no, this.password); this.password = ''; await this.$nextTick(); this.$refs.back?.focus({ preventScroll: true }); }
-      catch (e) { this.error = e.message; }
-      this.busy = false;
-    },
     async copy(text) {
       try { await navigator.clipboard.writeText(text); }
       catch {   // older phones, and inside the PMS's frame
@@ -237,7 +213,6 @@ export default {
       }
       this.copied = true; clearTimeout(this.copyTimer); this.copyTimer = setTimeout(() => { this.copied = false; }, 2500);
     },
-    leave() { this.motion = 'gv-prev'; this.secret = null; this.$emit('signout'); },
     // The popup is still below the screen when it gets the focus: without preventScroll the whole page jumps up to it
     async openSheet() { this.step(); this.sheet = true; await this.$nextTick(); this.$refs.shut?.focus({ preventScroll: true }); },
     async closeSheet() { this.sheet = false; await this.$nextTick(); this.$refs.contact?.focus({ preventScroll: true }); },
@@ -280,7 +255,7 @@ export default {
 .gv-round { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 22px; background: #fff; color: var(--ink) !important; font-size: 15px !important; font-weight: 500 !important; text-decoration: none; }
 .gv-round i { width: 18px; }
 /* The room key card: the unit, and the way into My stay */
-.gv-key { position: relative; display: flex; flex-direction: column; justify-content: space-between; align-items: stretch; gap: 14px; width: calc(100% - 40px); min-height: 200px; margin: 0 20px; padding: 18px 22px 20px; border: 0; border-radius: 24px; color: #fff !important; text-align: left; box-shadow: 0 22px 34px -18px rgba(75, 21, 40, .65);
+.gv-key { position: relative; display: flex; text-decoration: none; flex-direction: column; justify-content: space-between; align-items: stretch; gap: 14px; width: calc(100% - 40px); min-height: 200px; margin: 0 20px; padding: 18px 22px 20px; border: 0; border-radius: 24px; color: #fff !important; text-align: left; box-shadow: 0 22px 34px -18px rgba(75, 21, 40, .65);
   background: repeating-radial-gradient(circle at 91% 96%, transparent 0 20px, rgba(233, 185, 166, .3) 20.6px, transparent 21.4px) var(--a); }
 .gv-hero.pic + .gv-key { margin-top: -118px; }
 div.gv-key { min-height: 128px; justify-content: flex-end; }
@@ -301,7 +276,6 @@ div.gv-key { min-height: 128px; justify-content: flex-end; }
 .gv-spot i :deep(path) { fill: var(--a); stroke: #fff; }
 .gv-spot i :deep(circle) { fill: #fff; stroke: none; }
 .gv-spot .gv-osm { position: absolute; right: 0; bottom: 0; padding: 2px 7px; border-radius: 8px 0 0; background: rgba(255, 255, 255, .85); color: var(--ink2); font-size: 11px; text-decoration: none; }
-.gv-note { margin-top: 8px; }
 .gv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 14px 20px 20px; }
 .gv-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-height: 132px; padding: 14px 16px; border: 0; border-radius: 22px; background: #fff; box-shadow: var(--lift); text-align: left; font-size: 18px !important; font-weight: 600 !important; line-height: 1.25; letter-spacing: -.01em; overflow-wrap: anywhere; }
 .gv .gv-tile:lang(ta) { font-size: 14px !important; }
@@ -347,36 +321,13 @@ div.gv-key { min-height: 128px; justify-content: flex-end; }
 .gv-box h2 { margin-bottom: 12px; font-size: 16px; font-weight: 600; color: var(--a2); }
 .gv-text { white-space: pre-line; overflow-wrap: anywhere; }
 .gv-secret { font-size: 26px; font-weight: 500; letter-spacing: -.01em; line-height: 1.3; overflow-wrap: anywhere; user-select: all; white-space: pre-line; }
-/* My stay in the middle, with its button set apart from the boxes; on a short screen it starts at the top and scrolls */
-.gv-page.mid { display: flex; flex-direction: column; }
-.mid .gv-body { flex: 1; align-content: center; }
-.mid .gv-main, .mid .gv-plain { margin-top: 14px; }
-.gv-stay { display: grid; gap: 14px; }
-.gv-stay b { display: block; font-size: 18px; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
-.gv-stay .gv-unit { font-size: 34px; line-height: 1.1; letter-spacing: -.03em; }
-.gv-stay .gv-secret { font-size: 26px; }
-.gv-copy { display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 48px; border: 0; border-radius: 14px; background: var(--blush); color: var(--a) !important; font-weight: 600 !important; }
+/* The Wi-Fi password in Stay info, with its Copy button */
+.gv-wifi { margin-top: 16px; }
+.gv-wifi b { display: block; }
+.gv-copy { display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; min-height: 48px; margin-top: 12px; border: 0; border-radius: 14px; background: var(--blush); color: var(--a) !important; font-weight: 600 !important; }
 .gv-copy i { width: 20px; }
-.gv-mine { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; }
-.gv-mine > div { min-width: 0; }
-.gv-logo { display: block; flex: none; border-radius: 50%; background: #fff; }
-.gv-brand { display: grid; justify-items: center; margin-bottom: 14px; text-align: center; overflow-wrap: anywhere; }
-.gv-brand b { margin-top: 12px; font-size: 22px; font-weight: 600; line-height: 1.2; letter-spacing: -.02em; }
-.gv-brand span { margin-top: 2px; font-size: 15px; color: var(--ink2); }
-@media (max-height: 700px) { .gv-brand .gv-logo { width: 60px; height: 60px; } .gv-brand b { margin-top: 8px; font-size: 19px; } .gv-brand { margin-bottom: 4px; } }
-.gv-form { display: grid; gap: 12px; }
-.gv-form label { display: grid; gap: 5px; font-size: 15px; font-weight: 600; }
-.gv-form input { width: 100%; height: 50px; padding: 0 14px; border: 1px solid var(--edge); border-radius: 14px; background: #fff; color: inherit; font: inherit; font-weight: 400; transition: border-color .2s, box-shadow .2s; }
-.gv-form input:focus { outline: 0; border-color: var(--a); box-shadow: 0 0 0 3px rgba(75, 21, 40, .16); }
-.gv-form input::placeholder { color: #6B6560; opacity: 1; }
-.gv-pass { position: relative; display: grid; gap: 5px; }
-.gv-pass input { padding-right: 104px; }
-.gv-pass button { position: absolute; right: 3px; bottom: 3px; min-width: 60px; height: 44px; padding: 0 12px; border: 0; border-radius: 11px; background: none; color: var(--a); font-size: 15px; font-weight: 600; }
-.gv-err { color: #B91C1C; }
-.gv-main { display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; min-height: 52px; border: 0; border-radius: 16px; background: var(--a); color: #fff !important; font-weight: 600 !important; }
 .gv-call { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 58px; border: 0; border-radius: 20px; background: #fff; box-shadow: var(--lift); font-size: 17px !important; font-weight: 600 !important; }
 .gv-call i { width: 21px; }
-.gv-main:disabled { opacity: .6; }
 .gv-plain { min-height: 48px; border: 1px solid #DDD5D9; border-radius: 13px; background: #fff; font-weight: 600 !important; }
 .gv-bar { padding: 8px 20px calc(16px + env(safe-area-inset-bottom, 0px)); }
 .gv-over { position: absolute; inset: 0; z-index: 3; display: flex; align-items: flex-end; background: rgba(20, 16, 14, .5); }
@@ -406,18 +357,17 @@ div.gv-key { min-height: 128px; justify-content: flex-end; }
 .gv-next-enter-from, .gv-prev-leave-to { opacity: 0; transform: translateX(48px); }
 .gv-prev-enter-from, .gv-next-leave-to { opacity: 0; transform: translateX(-28px) scale(.97); }
 /* Buttons and boxes of a page just opened come up one after another */
-.fresh .gv-hello, .fresh .gv-tools, .fresh .gv-more, .fresh .gv-pick button, .fresh .gv-key, .fresh .gv-tile, .fresh .gv-box, .fresh .gv-plain, .fresh .gv-form > *, .gv-contact { animation: gv-up .5s var(--ease) backwards; animation-delay: calc(60ms + var(--i, 0) * 55ms); }
+.fresh .gv-hello, .fresh .gv-tools, .fresh .gv-more, .fresh .gv-pick button, .fresh .gv-key, .fresh .gv-tile, .fresh .gv-box, .fresh .gv-plain, .gv-contact { animation: gv-up .5s var(--ease) backwards; animation-delay: calc(60ms + var(--i, 0) * 55ms); }
 .fresh .gv-plain { --i: 2; }
-.gv-form > :nth-child(2) { --i: 1; } .gv-form > :nth-child(3) { --i: 2; } .gv-form > :nth-child(n + 4) { --i: 3; }
 .gv-contact:nth-child(3) { --i: 1; } .gv-contact:nth-child(n + 4) { --i: 2; }
 @keyframes gv-up { from { opacity: 0; transform: translateY(18px); } }
-.fresh .gv-brand .gv-logo, .fresh .gv-mine .gv-logo, .gv-copy i { animation: gv-dot .5s .12s cubic-bezier(.3, 1.4, .5, 1) backwards; }
+.gv-copy i { animation: gv-dot .5s .12s cubic-bezier(.3, 1.4, .5, 1) backwards; }
 .gv-copy i { animation-delay: 0s; animation-duration: .3s; }
 @keyframes gv-dot { from { opacity: 0; transform: scale(.6); } }
 /* Light passes once over the key card */
-.gv-key, .gv-stay { position: relative; overflow: hidden; }
-.gv-key::before, .gv-stay::before { content: ''; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, .17) 50%, transparent 62%); transform: translateX(100%); pointer-events: none; }
-.fresh .gv-key::before, .fresh .gv-stay::before { animation: gv-light 1.2s .55s ease-in-out backwards; }
+.gv-key { position: relative; overflow: hidden; }
+.gv-key::before { content: ''; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, .17) 50%, transparent 62%); transform: translateX(100%); pointer-events: none; }
+.fresh .gv-key::before { animation: gv-light 1.2s .55s ease-in-out backwards; }
 @keyframes gv-light { from { transform: translateX(-100%); } }
 /* The faint drawing draws itself */
 .gv-art :deep(svg *) { animation: gv-draw 1.5s .15s ease-out backwards; }

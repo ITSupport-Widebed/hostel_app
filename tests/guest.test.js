@@ -14,12 +14,14 @@ describe('guest-page', () => {
     expect(infoText(p, 'u2', 'ms', 'rules')).toBe('P ms'); expect(infoText(p, 'u2', 'ms', 'bus')).toBe('B en');
     expect(infoText(p, 'u1', 'ms', 'rules')).toBe('U en');   // not the property's Malay, which says something else
   });
-  it('never puts private info on the public page', () => {
-    const out = JSON.stringify(publicPage({ priv: { wpw: 'secret-1' }, unitPriv: { u1: { note: 'secret-2' } }, codes: { u2: 'secret-3' }, unitInfo: { u2: { en: { welcome: 'secret-4' } } } }, { unitId: 'u1', unit: 'A', property: 'P' }));
-    expect(out).not.toContain('secret'); expect(out).toContain('"hasPrivate":true');
+  it('shows only this unit\'s Wi-Fi password, and never the note, other codes or other units\' texts', () => {
+    const raw = { priv: { wpw: 'house-pw', note: 'secret-0' }, unitPriv: { u1: { note: 'secret-1' }, u2: { wpw: 'secret-2' }, u3: { wpw: 'own-pw' } }, codes: { u2: 'secret-3' }, unitInfo: { u2: { en: { welcome: 'secret-4' } } } };
+    const of = unitId => publicPage(raw, { unitId, unit: 'A', property: 'P' });
+    expect(of('u1').wpw).toBe('house-pw'); expect(of('u3').wpw).toBe('own-pw');
+    expect(JSON.stringify([of('u1'), of('u3')])).not.toContain('secret');
   });
   it('opens a page with nothing written yet, and drops bad videos and languages', () => {
-    expect(publicPage({}, { unitId: 'u', unit: 'A', property: 'P' })).toMatchObject({ langs: ['en'], media: [], contacts: [], hasPrivate: false });
+    expect(publicPage({}, { unitId: 'u', unit: 'A', property: 'P' })).toMatchObject({ langs: ['en'], media: [], contacts: [], wpw: '' });
     const p = publicPage({ langs: ['xx', 'zh'], media: [{ id: '../../evil', type: 'songs' }, { id: 'aqz-KE-bpKQ', type: 'movies', title: 'A' }] }, {});
     expect(p.langs).toEqual(['en', 'zh']); expect(p.media).toHaveLength(1);
   });
@@ -61,18 +63,13 @@ describe('info-lines', () => {
   });
 });
 
-let docs, stay, handler, reads, writes;
+let docs, handler, reads, writes;
 const enc = v => v === null ? { nullValue: null } : typeof v === 'boolean' ? { booleanValue: v } : typeof v === 'number' ? { integerValue: String(v) } : typeof v === 'string' ? { stringValue: v }
   : Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } };
 const json = (status, body) => new Response(JSON.stringify(body), { status });
 async function fakeFetch(url, init = {}) {
   url = String(url);
   if (url.includes('oauth2')) return json(200, { access_token: 't', expires_in: 3600 });
-  if (url.startsWith('https://portal.test/api/tenant')) return stay && init.headers.Authorization === 'Tenant good.token' ? json(200, { stay }) : json(401, { error: 'Please sign in again.' });
-  if (url.endsWith(':runQuery')) {
-    const { from, where } = JSON.parse(init.body).structuredQuery, f = where.fieldFilter;
-    return json(200, Object.entries(docs).filter(([k, d]) => k.startsWith(from[0].collectionId + '/') && d[f.field.fieldPath] === f.value.stringValue).map(([k, d]) => ({ document: { name: k, fields: enc(d).mapValue.fields } })));
-  }
   if (init.method !== 'GET') { writes++; return json(500, {}); }
   reads++;
   const d = docs[url.split('/documents/')[1].split('?')[0]];
@@ -89,20 +86,19 @@ describe('api/guest', () => {
   beforeEach(async () => {
     vi.resetModules();
     vi.stubEnv('PMS_ADMIN_JSON', JSON.stringify({ client_email: 'a@b', project_id: 'p', private_key: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }) }));
-    vi.stubEnv('VITE_TENANT_PORTAL_URL', 'https://portal.test/'); vi.stubGlobal('fetch', fakeFetch);
-    stay = null; reads = writes = 0;
+    vi.stubGlobal('fetch', fakeFetch);
+    reads = writes = 0;
     docs = { 'properties/p1': { name: 'Cove' }, 'units/u1': { propertyId: 'p1', unitCode: 'A-1' }, 'units/u2': { propertyId: 'p1', unitCode: 'A-2' },
       'guestPages/p1': { langs: ['en', 'ms'], info: { en: { welcome: 'Hello' } }, priv: { wpw: 'pw-123' }, contacts: { fo: { no: '06-123 4567', hrs: '', wa: false } }, media: [{ id: 'oldoldoldol', type: 'songs', title: 'Old' }], rev: 1 },
       'guestShared/media': { media: [{ id: 'aqz-KE-bpKQ', type: 'songs', cat: 'party', title: 'Shared' }] },
-      [`guestCodes/${A}`]: { propertyId: 'p1', unitId: 'u1', active: true }, [`guestCodes/${B}`]: { propertyId: 'p1', unitId: 'u2', active: true }, [`guestCodes/${OLD}`]: { propertyId: 'p1', unitId: 'u1', active: false },
-      'offlineBookings/b1': { bookingNo: 'DM-1', unitId: 'u1', status: 'confirmed' } };
+      [`guestCodes/${A}`]: { propertyId: 'p1', unitId: 'u1', active: true }, [`guestCodes/${B}`]: { propertyId: 'p1', unitId: 'u2', active: true }, [`guestCodes/${OLD}`]: { propertyId: 'p1', unitId: 'u1', active: false } };
     handler = (await import('../api/guest.js')).default;
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
-  it('opens a live code without private info, and reads it once for a busy lobby', async () => {
+  it('opens a live code with its Wi-Fi password, and reads it once for a busy lobby', async () => {
     const open = await call({ action: 'get', code: A });
-    expect(open.page).toMatchObject({ property: 'Cove', unit: 'A-1', hasPrivate: true, media: [{ title: 'Shared', cat: 'party' }] }); expect(open.page.media).toHaveLength(1); expect(JSON.stringify(open)).not.toContain('pw-123');
+    expect(open.page).toMatchObject({ property: 'Cove', unit: 'A-1', wpw: 'pw-123', media: [{ title: 'Shared', cat: 'party' }] }); expect(open.page.media).toHaveLength(1);
     const n = reads; await call({ action: 'get', code: A }); expect(reads).toBe(n); expect(writes).toBe(0);
   });
   it('shows a property\'s own contact numbers, else the shared ones', async () => {
@@ -123,17 +119,32 @@ describe('api/guest', () => {
     for (const code of [OLD, 'zzzzzzzzzz', '../users/dir', undefined, { a: 1 }]) expect((await call({ action: 'get', code })).status).toBe(404);
     docs['units/u1'].active = false; expect((await call({ action: 'get', code: A })).status).toBe(404);
   });
-  it('has no staff actions', async () => { for (const action of ['load', 'save', 'codes', 'constructor']) expect((await call({ action, propertyId: 'p1' })).status).toBe(400); });
-  it('shows private info only for this unit, during the stay', async () => {
-    const ask = (code, token = 'good.token') => call({ action: 'private', code, token });
-    expect((await ask(A)).status).toBe(401);
-    stay = { bookingNo: 'DM-1', arrival: '2026-12-28', departure: '2026-12-30', today: '2026-12-29' };
-    expect((await ask(A, 'bad.token')).status).toBe(401); expect((await ask(A)).info).toEqual({ wpw: 'pw-123' }); expect((await ask(B)).status).toBe(403);
-    stay.today = '2026-12-31'; expect((await ask(A)).status).toBe(403);
-    stay.today = '2026-12-29'; docs['offlineBookings/b1'].status = 'Cancelled'; expect((await ask(A)).status).toBe(403);
-  });
+  it('has no staff actions', async () => { for (const action of ['load', 'save', 'codes', 'private', 'constructor']) expect((await call({ action, propertyId: 'p1' })).status).toBe(400); });
   it('does not show a guest what went wrong inside', async () => {
     vi.stubEnv('PMS_ADMIN_JSON', ''); const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const r = await call({ action: 'get', code: A }); expect(r.status).toBe(500); expect(r.error).toBe('Something went wrong. Please try again.'); log.mockRestore();
   });
+});
+
+describe('icons in every language', () => {
+  const icon = s => infoLines(s, { list: true, icon: 'none' })[0].icon;
+  // [icon, en, ms, zh, ta, ja]: the words used on the properties' pages
+  it.each([
+    ['pin', 'Address: x', 'Alamat: x', '地址: x', 'முகவரி: x', '住所: x'],
+    ['pool', 'Swimming pool: x', 'Kolam renang: x', '游泳池: x', 'நீச்சல் குளம்: x', 'プール: x'],
+    ['gym', 'Gym: x', 'Gim: x', '健身房: x', 'உடற்பயிற்சிக் கூடம்: x', 'ジム: x'],
+    ['office', 'Management office: x', 'Pejabat pengurusan: x', '管理处: x', 'நிர்வாக அலுவலகம்: x', '管理事務所: x'],
+    ['shield', 'Security: x', 'Pengawal keselamatan: x', '保安: x', 'பாதுகாப்பு: x', '警備: x'],
+    ['basket', 'Groceries: x', 'Kedai runcit: x', '超市: x', 'மளிகைக் கடைகள்: x', 'スーパー・コンビニ: x'],
+    ['food', 'Food court: x', 'Tempat makan: x', '美食广场: x', 'உணவு வளாகம்: x', 'フードコート: x'],
+    ['dryer', 'Hairdryer: x', 'Pengering rambut: x', '吹风机: x', 'முடி உலர்த்தி: x', 'ドライヤー: x'],
+    ['iron', 'Iron: x', 'Seterika: x', '熨斗: x', 'இஸ்திரிப் பெட்டி: x', 'アイロン: x'],
+    ['clean', 'Housekeeping: x', 'Pengemasan bilik: x', '清洁服务: x', 'அறை சுத்தம்: x', '清掃サービス: x'],
+    ['wallet', 'Security deposit: x', 'Deposit keselamatan: x', '押金: x', 'பாதுகாப்பு வைப்புத்தொகை: x', '保証金: x'],
+    ['train', 'LRT Station Pudu', 'Stesen LRT Pudu', 'LRT Pudu 轻快铁站', 'LRT Pudu நிலையம்', 'LRT Pudu 駅'],
+    ['bus', 'Rapid KL Bus Service', 'Perkhidmatan bas Rapid KL', 'Rapid KL 巴士服务', 'Rapid KL பேருந்து சேவை', 'Rapid KL バス'],
+    ['car', 'Taxi', 'Teksi', '出租车', 'டாக்சி', 'タクシー'],
+    ['ban', 'No smoking', 'Dilarang merokok', '禁止吸烟', 'புகைபிடிக்கக் கூடாது', '禁煙']
+  ])('%s', (want, ...texts) => expect(texts.map(icon)).toEqual(texts.map(() => want)));
+  it('a Malay train is not a car', () => expect([icon('Kereta api'), icon('Tempat letak kereta')]).toEqual(['train', 'car']));
 });
